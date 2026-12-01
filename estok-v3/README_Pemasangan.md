@@ -43,6 +43,36 @@ Semua peraturan disemak dalam Apps Script (`canView_`, `canWrite_` dalam `Auth.g
 - Menukar kata laluan atau menyahaktif daerah menamatkan semua sesi daerah itu serta-merta.
 - Tukar kata laluan bila kerani bertukar, atau setiap 3–6 bulan.
 
+## Pasang menggunakan Google Sites & Apps Script sedia ada
+
+Sistem V2 sekarang: Google Sheets **"Sistem e-Stok Negeri"** + projek Apps Script yang terikat padanya (URL `/exec` sedia ada) + halaman Google Sites yang membenamkan antara muka V2. V3 menggunakan **projek, Sheet dan Google Sites yang sama**; yang berubah hanyalah kod dan cara halaman Sites membenamkan sistem.
+
+| Komponen | V2 (sekarang) | V3 |
+|---|---|---|
+| Google Sheets | `TRANSAKSI` | `TRANSAKSI` yang sama + lajur baharu di hujung + helaian sokongan |
+| Apps Script | `doGet` pulangkan JSON, `doPost` simpan data | Kod V3 (6 fail + `Index`), `doGet` paparkan aplikasi |
+| Deployment sedia ada (URL `/exec` lama, akses "Anyone") | API untuk antara muka V2 | Dijadikan **pautan PAD** (Edit → New version) |
+| Deployment baharu (akses "Anyone within domain") | — | **Pautan UPK** |
+| Google Sites | Antara muka V2 dibenam melalui kod HTML | Benam pautan Apps Script: **Embed → By URL** |
+
+### Urutan pertukaran (cutover) yang selamat
+
+1. **Uji dahulu pada salinan** (langkah pemasangan di bawah). Salinan Sheet turut menyalin projek Apps Script, jadi V2 sebenar tidak terjejas langsung.
+2. **Betulkan baki negatif dalam data sebenar** dengan rekod Pelarasan (+) jika memang ada penerimaan yang tidak direkod. Semakan 01/12/2026 menjumpai: SPU (Butterworth) Sijil −45, Seberang Perai Tengah Cabutan Sijil −4, Seberang Perai Selatan Kertas A4 (Kotak) −2.
+3. Pilih masa senyap (contoh selepas waktu pejabat) dan maklumkan PAD supaya tidak merekod semasa pertukaran.
+4. Dalam projek Apps Script **sebenar**: Extensions > Apps Script dari Sheet "Sistem e-Stok Negeri". Salin kod V2 ke fail teks sebagai sandaran, kemudian tampal fail V3 (langkah 3 di bawah).
+5. Jalankan menu **e-Stok V3 > 1. Setup / migrasi V3** (sandaran `BACKUP_TRANSAKSI_…` dibuat automatik), **Semak integriti**, dan **2. Daftar saya sebagai Admin pertama**.
+6. **Deploy > Manage deployments** → pilih deployment sedia ada → Edit (ikon pensel) → Version: **New version** → Deploy. URL lama kini menjadi **pautan PAD**. Pastikan "Who has access" kekal **Anyone**.
+7. **Deploy > New deployment** → Web app → Execute as **Me**, Who has access **Anyone within [domain]** → ini **pautan UPK**.
+8. Dalam Google Sites, buka halaman e-Stok → padam blok benam V2 → **Insert > Embed > By URL** → tampal pautan PAD. Buat halaman kedua (contoh "e-Stok UPK") dan benam pautan UPK. Besarkan blok benam supaya memenuhi lebar halaman. Publish.
+9. Log masuk sebagai Admin melalui halaman UPK → tab Pengguna → tetapkan kata laluan setiap daerah → serahkan kepada kerani.
+10. **Rollback** jika ada masalah: Manage deployments → Edit deployment PAD → pilih versi lama (V2) → Deploy, dan pulihkan blok benam V2 dalam Sites. Data yang direkod dalam V3 kekal dalam TRANSAKSI (lajur A–L format sama dengan V2).
+
+Nota benam Google Sites:
+- Staf UPK mesti sudah log masuk akaun Google jabatan dalam pelayar yang sama; jika tidak, blok benam UPK akan meminta log masuk.
+- Muat turun PDF terus dari dalam blok benam mungkin disekat oleh pelayar. Salinan PDF tetap disimpan ke Drive dan pautan "Buka PDF di Google Drive" dipaparkan.
+- Jika pelayar menyekat storan dalam blok benam, kerani PAD perlu log masuk semula selepas muat semula halaman. Ini tidak menjejaskan data.
+
 ## Langkah pemasangan (buat pada SALINAN dahulu)
 
 1. **Salin Google Sheets V2**: File > Make a copy. Namakan `e-STOK JHEAIPP V3 TESTING`. Pastikan salinan dimiliki **akaun emel kerajaan** (bukan Gmail peribadi).

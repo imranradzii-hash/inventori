@@ -107,7 +107,7 @@ function createEnv() {
           return { getUrl: () => 'https://drive.google.com/file/d/' + f.id, getId: () => f.id, setDescription: d => { f.desc = d; } }; }
       })
     },
-    HtmlService: { createHtmlOutputFromFile: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }), XFrameOptionsMode: { DEFAULT: 1 } }
+    HtmlService: { createHtmlOutputFromFile: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }), XFrameOptionsMode: { DEFAULT: 1, ALLOWALL: 2 } }
   };
   const ctx = vm.createContext(sandbox);
   const dir = path.join(__dirname, '..', 'src');

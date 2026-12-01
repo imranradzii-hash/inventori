@@ -156,7 +156,8 @@ function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle('e-Stok JHEAIPP V3')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+    // ALLOWALL: membolehkan sistem dibenamkan (Embed > By URL) dalam Google Sites jabatan.
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 /** Menu dalam Google Sheets untuk pentadbir (setup & migrasi). */
