@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <base target="_top">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistem e-Stok JHEAIPP V2.1</title>
+  <script src="https://cdn.tailwindcss.com/3.4.5"></script>
+  <script>
+    tailwind.config = { theme: { extend: {
+      fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
+      colors: { brand: { 50: '#eef3ff', 100: '#dbe6ff', 600: '#1f4fd1', 700: '#1a42b0', 800: '#16388f', 900: '#173f7c' }, emas: { 100: '#f6efd9', 500: '#b8912f' } }
+    } } };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script>window.react = window.React; /* lucide-react UMD mencari global "react" */</script>
+  <script src="https://unpkg.com/lucide-react@0.294.0/dist/umd/lucide-react.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+  <style>
+    body { font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @media print { body { background: #fff !important; } .no-print { display: none !important; } #laporan-cetak { border: 0 !important; box-shadow: none !important; padding: 0 !important; } }
+    ::-webkit-scrollbar { width: 6px; height: 6px; } ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+  </style>
+</head>
+<body class="bg-[#eef2f8]">
+  <div id="root"><div style="padding:48px;text-align:center;font-family:sans-serif;color:#475569">Memuatkan e-Stok JHEAIPP…</div></div>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useMemo, useEffect, useCallback } = React;
+    const {
+      Package, ArrowRightLeft, FileText, PlusCircle, MapPin, LayoutDashboard, Search, RefreshCw, Loader2, Ban,
+      AlertCircle, Download, ShieldCheck, History, AlertTriangle, TrendingUp, TrendingDown, Boxes, CheckCircle2,
+      Lock, Users, User, ExternalLink, Trash2, Pencil: Edit, Printer, UserPlus, Eye, Menu, Bell, X, ChevronRight, LogOut, LogIn, KeyRound, Copy, Building2
+    } = LucideReact;
+
+    // ===================== SAMBUNGAN SERVER (V2.1: Apps Script sedia ada) =====================
+    const API_URL = "https://script.google.com/macros/s/AKfycbz_byHPGQLLcaOciltsEwXCvboutRXC6KHXg6CGh0KAc2d3B1WVz5I2ZUYURUJE3qsm/exec";
+    const KATA_LALUAN = "BUUKI2026";
+    const LOKASI = ["UPK BUUKI (HQ)", "Daerah Seberang Perai Tengah", "Daerah Seberang Perai Selatan", "Daerah Barat Daya", "Daerah SPU (Butterworth)", "Daerah SPU (Kepala Batas)", "Daerah Timur Laut"];
+    // Nilai kedua = paras stok minimum (untuk amaran "Stok rendah"). Ubah di sini jika perlu.
+    const ITEM = [["Sijil", 100], ["Buku Gerbang Perkahwinan", 100], ["Beg", 50], ["Pen", 100], ["Buku Nota", 100], ["Gula-gula (Balang)", 5], ["Mineral (Karton)", 5], ["Kertas A4 (Kotak)", 2], ["Others", 0], ["Cabutan Sijil", 0]].map(([nama, stokMin]) => ({ nama, stokMin }));
+    const SENARAI_PENGGUNA = [
+      { nama: "En. Muhammad Imran bin Mohamed Radzi", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Ustazah Yasmin binti Hamdan", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Puan Nor Atika binti Shahrudin", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Ustazah Ros Amira binti Rusli", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Ustazah Nor Fazirah binti Abdul Rashid", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Kerani Pusat - Daerah Seberang Perai Tengah", peranan: "DAERAH", lokasi: "Daerah Seberang Perai Tengah" },
+      { nama: "Kerani Pusat - Daerah Seberang Perai Selatan", peranan: "DAERAH", lokasi: "Daerah Seberang Perai Selatan" },
+      { nama: "Kerani Pusat - Daerah Barat Daya", peranan: "DAERAH", lokasi: "Daerah Barat Daya" },
+      { nama: "Kerani Pusat - Daerah SPU (Butterworth)", peranan: "DAERAH", lokasi: "Daerah SPU (Butterworth)" },
+      { nama: "Kerani Pusat - Daerah SPU (Kepala Batas)", peranan: "DAERAH", lokasi: "Daerah SPU (Kepala Batas)" },
+      { nama: "Kerani Pusat - Daerah Timur Laut", peranan: "DAERAH", lokasi: "Daerah Timur Laut" }
+    ];
+
+    let SESI = null; // { nama, peranan: 'HQ' | 'DAERAH', lokasi }
+    try { SESI = JSON.parse(sessionStorage.getItem('estok_v21_sesi') || 'null'); } catch (e) {}
+    function setSesi(s) { SESI = s; try { s ? sessionStorage.setItem('estok_v21_sesi', JSON.stringify(s)) : sessionStorage.removeItem('estok_v21_sesi'); } catch (e) {} }
+    function setToken() {} // serasi dengan komponen V3
+
+    const ralat = (kod, mesej) => Object.assign(new Error(mesej), { kod });
+    const janaID = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    const pasanganDari = (id) => { const m = String(id || '').match(/^(.*)-(K|M)$/); return m ? m[1] + (m[2] === 'K' ? '-M' : '-K') : ''; };
+    const tarikhISO = (v) => {
+      const s = String(v || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;              // format V2.1
+      const d = new Date(s);                                    // format V2 lama (UTC) → tarikh tempatan
+      return isNaN(d.getTime()) ? s : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    async function bacaTransaksi() {
+      let data;
+      try { data = await (await fetch(API_URL, { cache: 'no-store' })).json(); }
+      catch (e) { throw ralat('RANGKAIAN', 'Tidak dapat menghubungi server. Semak sambungan internet.'); }
+      if (!Array.isArray(data)) throw ralat('SERVER', (data && data.mesej) || 'Server memulangkan data yang tidak dijangka.');
+      const ids = new Set(data.map(t => String(t.id || '')));
+      return data.map((t, i) => {
+        let item = String(t.item || '').trim();
+        if (item === 'Mineral') item = 'Mineral (Karton)';
+        if (item === 'Kertas A4') item = 'Kertas A4 (Kotak)';
+        const jenis = String(t.jenis || '').trim();
+        const arah = t.arah === 'Masuk' || t.arah === 'Keluar' ? t.arah : (JENIS_MASUK.includes(jenis) ? 'Masuk' : 'Keluar');
+        const p = pasanganDari(t.id);
+        return {
+          id: String(t.id || ''), tarikh: tarikhISO(t.tarikh), lokasi: String(t.lokasi || '').trim(), item, jenis, arah,
+          kuantiti: Number(t.kuantiti) || 0, siriKursus: t.siriKursus || '', jumlahPeserta: t.jumlahPeserta ?? '',
+          rujukan: t.rujukan || '', direkodOleh: t.direkodOleh || '', catatan: t.catatan || '',
+          status: 'AKTIF', pasangan: p && ids.has(p) ? p : '', diciptaPada: String(i).padStart(6, '0'), dikemaskiniOleh: ''
+        };
+      });
+    }
+
+    async function hantar(payload) {
+      let j;
+      try {
+        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) });
+        j = await res.json();
+      } catch (e) { throw ralat('RANGKAIAN', 'Tidak dapat menghubungi server atau Apps Script belum dikemas kini ke V2.1. Rekod TIDAK disimpan.'); }
+      if (!j || String(j.status).startsWith('gagal')) throw ralat('SERVER', (j && j.mesej) || 'Server menolak permintaan.');
+      return j;
+    }
+
+    // Semakan baki sebelum simpan (seperti V3): tolak jika keluar melebihi baki, kecuali disahkan "paksa"
+    async function semakBaki(semasa, perubahan, paksa) {
+      if (paksa) return;
+      const kunci = t => t.lokasi + '||' + t.item, nilai = t => (t.arah === 'Masuk' ? t.kuantiti : -t.kuantiti);
+      const masalah = [];
+      [...new Set(perubahan.tambah.map(kunci))].forEach(k => {
+        const sebelum = semasa.filter(t => kunci(t) === k).reduce((s, t) => s + nilai(t), 0);
+        const selepas = semasa.filter(t => kunci(t) === k && !perubahan.buang.includes(t.id)).concat(perubahan.tambah.filter(t => kunci(t) === k)).reduce((s, t) => s + nilai(t), 0);
+        if (selepas < 0 && selepas < sebelum) { const [l, i] = k.split('||'); masalah.push(`${i} di ${l}: baki ${sebelum} → ${selepas}`); }
+      });
+      if (masalah.length) throw ralat('BAKI_TIDAK_CUKUP', 'Baki tidak mencukupi. ' + masalah.join('; ') + '.');
+    }
+
+    function api(action, payload = {}) {
+      return (async () => {
+        if (action === 'logout_pad') { setSesi(null); return {}; }
+        if (!SESI) throw ralat('SESI_TAMAT', '');
+        const hq = SESI.peranan === 'HQ';
+        const lokasiSaya = hq ? LOKASI : [SESI.lokasi];
+        const selesai = async (mesej) => ({ transaksi: await bacaTransaksi(), dibacaPada: masaKini(), mesej });
+        const medan = (p) => ({ tarikh: p.tarikh, item: p.item, jenis: p.jenis, kuantiti: Number(p.kuantiti), siriKursus: p.siriKursus || '', jumlahPeserta: p.jumlahPeserta ?? '', rujukan: p.rujukan || '', catatan: p.catatan || '', direkodOleh: SESI.nama });
+        switch (action) {
+          case 'bootstrap':
+            return {
+              pengguna: { nama: SESI.nama, emel: '', jawatan: '', peranan: hq ? 'ADMIN_UPK' : 'KERANI_PAD', labelPeranan: hq ? 'Pegawai UPK' : 'Kerani Daerah', lokasi: SESI.lokasi, jenisAkaun: 'PAD' },
+              kebenaran: { lihatSemua: hq, lokasiDilihat: lokasiSaya, lokasiDitulis: lokasiSaya, urusPengguna: false, audit: false, paksaBaki: true },
+              tetapan: { items: ITEM, lokasi: LOKASI.map(n => ({ nama: n })), konfig: {} },
+              versi: '2.1', hariIni: hariIniLokal()
+            };
+          case 'transaksi':
+            return { transaksi: await bacaTransaksi(), dibacaPada: masaKini() };
+          case 'tambah': {
+            if (!lokasiSaya.includes(payload.lokasi)) throw ralat('DILARANG', 'Anda hanya boleh merekod untuk ' + SESI.lokasi + '.');
+            const semasa = await bacaTransaksi();
+            const t = { ...medan(payload), lokasi: payload.lokasi, arah: JENIS_MASUK.includes(payload.jenis) ? 'Masuk' : 'Keluar' };
+            await semakBaki(semasa, { tambah: [t], buang: [] }, payload.paksa);
+            await hantar({ action: 'tambah', id: janaID(), ...t });
+            return selesai('Transaksi disimpan.');
+          }
+          case 'pindahan': {
+            if (!lokasiSaya.includes(payload.lokasi)) throw ralat('DILARANG', 'Anda hanya boleh membuat pindahan dari ' + SESI.lokasi + '.');
+            const semasa = await bacaTransaksi();
+            const t = { ...medan(payload), jenis: 'Pindahan Keluar', lokasi: payload.lokasi, arah: 'Keluar' };
+            await semakBaki(semasa, { tambah: [t], buang: [] }, payload.paksa);
+            await hantar({ action: 'pindahan_pintar', id1: janaID(), lokasiPenghantar: payload.lokasi, lokasiPenerima: payload.lokasiPenerima, ...medan(payload) });
+            return selesai(`Pindahan ${payload.item} (${payload.kuantiti}) ke ${payload.lokasiPenerima} direkod.`);
+          }
+          case 'kemaskini': {
+            const semasa = await bacaTransaksi();
+            const asal = semasa.find(t => t.id === payload.id);
+            if (!asal) throw ralat('TIADA', 'Rekod tidak dijumpai (mungkin telah dipadam). Sila segar semula.');
+            if (!lokasiSaya.includes(asal.lokasi)) throw ralat('DILARANG', 'Anda tiada kebenaran mengubah rekod lokasi lain.');
+            const jenis = asal.pasangan ? asal.jenis : payload.jenis;
+            const baru = { ...asal, ...medan(payload), jenis, arah: JENIS_MASUK.includes(jenis) ? 'Masuk' : 'Keluar' };
+            const ubah = [baru];
+            if (asal.pasangan) { const p = semasa.find(t => t.id === asal.pasangan); if (p) ubah.push({ ...p, tarikh: baru.tarikh, item: baru.item, kuantiti: baru.kuantiti }); }
+            await semakBaki(semasa, { tambah: ubah, buang: ubah.map(t => t.id) }, payload.paksa);
+            await hantar({ action: 'kemaskini', id: asal.id, lokasi: asal.lokasi, ...medan(payload), jenis });
+            return selesai('Rekod dikemas kini.');
+          }
+          case 'batal': { // V2.1: padam rekod (dan pasangan pindahan)
+            const semasa = await bacaTransaksi();
+            const asal = semasa.find(t => t.id === payload.id);
+            if (!asal) throw ralat('TIADA', 'Rekod tidak dijumpai. Sila segar semula.');
+            if (!lokasiSaya.includes(asal.lokasi)) throw ralat('DILARANG', 'Anda tiada kebenaran memadam rekod lokasi lain.');
+            const buang = [asal.id].concat(asal.pasangan ? [asal.pasangan] : []);
+            await semakBaki(semasa, { tambah: semasa.filter(t => buang.includes(t.id)).map(t => ({ ...t, kuantiti: 0 })), buang }, payload.paksa);
+            await hantar({ action: 'padam', id: asal.id });
+            return selesai(buang.length > 1 ? 'Kedua-dua rekod pindahan dipadam.' : 'Rekod dipadam.');
+          }
+          case 'upload_pdf':
+            await hantar({ action: 'upload_pdf', lokasi: payload.lokasi, filename: (payload.lokasi === 'SEMUA' ? 'KESELURUHAN' : payload.lokasi) + ' - Laporan Stok (' + payload.bulan + ').pdf', fileData: payload.data });
+            return { url: null, namaFail: 'Laporan ' + payload.bulan };
+          default:
+            throw ralat('TINDAKAN_TIDAK_SAH', 'Fungsi ini tiada dalam V2.1.');
+        }
+      })();
+    }
+    const masaKini = () => { const d = new Date(); return `${hariIniLokal()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`; };
+
+    // ===================== UTILITI =====================
+    const JENIS_TRANSAKSI = ['Terima Pembekal', 'Pindahan Masuk', 'Pindahan Keluar', 'Pengeluaran Kursus', 'Pelarasan (+)', 'Pelarasan (-)', 'Cabutan Sijil'];
+    const JENIS_MASUK = ['Terima Pembekal', 'Pindahan Masuk', 'Pelarasan (+)'];
+    const BULAN = ['JANUARI', 'FEBRUARI', 'MAC', 'APRIL', 'MEI', 'JUN', 'JULAI', 'OGOS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DISEMBER'];
+    const hariIniLokal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const fmtTarikh = (iso) => { if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || ''; const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
+    const fmtMasa = (s) => s ? `${fmtTarikh(s.slice(0, 10))} ${s.slice(11, 16)}` : '';
+    const fmtBulan = (ym) => { if (!ym) return ''; const [y, m] = ym.split('-'); return `${BULAN[parseInt(m, 10) - 1]} ${y}`; };
+    const fmtNo = (n) => Number(n || 0).toLocaleString('ms-MY');
+    const isMasuk = (t) => t.arah === 'Masuk';
+    const aktif = (t) => t.status === 'AKTIF';
+
+    function kiraRingkasan(senarai, items, { dari = null, hingga = null, abaiPindahanDalaman = false } = {}) {
+      const r = {};
+      items.forEach(i => { r[i.nama] = { awal: 0, masuk: 0, keluar: 0, akhir: 0 }; });
+      senarai.forEach(t => {
+        const x = r[t.item]; if (!x || !aktif(t)) return;
+        if (hingga && t.tarikh > hingga) return;
+        const q = Number(t.kuantiti) || 0, tanda = isMasuk(t) ? q : -q;
+        if (dari && t.tarikh < dari) { x.awal += tanda; x.akhir += tanda; return; }
+        x.akhir += tanda;
+        if (abaiPindahanDalaman && t.pasangan) return;
+        if (tanda > 0) x.masuk += q; else x.keluar += q;
+      });
+      return r;
+    }
+    const statusStok = (baki, min) => {
+      if (baki < 0) return { label: 'Negatif', cls: 'bg-red-100 text-red-800 ring-red-200' };
+      if (baki === 0 && !min) return { label: 'Tiada stok', cls: 'bg-slate-100 text-slate-600 ring-slate-200' };
+      if (baki === 0) return { label: 'Habis', cls: 'bg-red-50 text-red-700 ring-red-200' };
+      if (min > 0 && baki <= min) return { label: 'Rendah', cls: 'bg-amber-50 text-amber-800 ring-amber-200' };
+      return { label: 'Mencukupi', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' };
+    };
+
+    // ===================== KOMPONEN ASAS =====================
+    const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600 disabled:bg-slate-50 disabled:text-slate-500';
+    const Lencana = ({ children, cls }) => <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap ${cls}`}>{children}</span>;
+    const Kad = ({ title, children, actions, className = '' }) => (
+      <section className={`bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 ${className}`}>
+        {(title || actions) && <div className="flex items-center justify-between gap-3 px-4 md:px-5 py-3.5 border-b border-slate-100"><h2 className="text-[15px] font-semibold text-slate-800">{title}</h2><div className="flex items-center gap-2">{actions}</div></div>}
+        {children}
+      </section>
+    );
+    const Medan = ({ label, children, span = 2, nota }) => (
+      <div className={span === 2 ? 'col-span-2' : ''}><label className="block text-xs font-semibold text-slate-600 mb-1">{label}</label>{children}{nota && <p className="text-[11px] text-slate-500 mt-1">{nota}</p>}</div>
+    );
+    const Butang = ({ children, varian = 'utama', className = '', ...p }) => {
+      const v = { utama: 'bg-brand-700 hover:bg-brand-800 text-white', biru: 'bg-blue-600 hover:bg-blue-700 text-white', garis: 'ring-1 ring-slate-300 hover:bg-slate-50 text-slate-800', lembut: 'bg-slate-100 hover:bg-slate-200 text-slate-800', bahaya: 'bg-red-600 hover:bg-red-700 text-white' }[varian];
+      return <button {...p} className={`py-2 px-3.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60 ${v} ${className}`}>{children}</button>;
+    };
+
+    function Dialog({ tajuk, mesej, onYa, bahaya, input, labelYa, onTutup }) {
+      const [nilai, setNilai] = useState('');
+      const [proses, setProses] = useState(false);
+      const sah = !input || nilai.trim().length >= (input.min || 1);
+      const ya = async () => { setProses(true); try { await onYa(nilai.trim()); } finally { setProses(false); } };
+      return (
+        <div className="fixed inset-0 bg-slate-900/50 z-[100] flex items-center justify-center p-4 no-print" onClick={proses ? undefined : onTutup}>
+          <div className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2.5 mb-3"><AlertCircle className={`w-5 h-5 ${bahaya ? 'text-red-600' : onYa ? 'text-amber-500' : 'text-brand-600'}`} /><h3 className="text-base font-bold text-slate-900">{tajuk}</h3></div>
+            <p className="text-sm text-slate-600 mb-4 leading-relaxed whitespace-pre-line">{mesej}</p>
+            {input && <div className="mb-4"><label className="block text-xs font-semibold text-slate-600 mb-1">{input.label}</label><textarea rows="3" autoFocus className={`${inputCls} resize-none`} placeholder={input.placeholder} value={nilai} onChange={e => setNilai(e.target.value)} />{input.min && <p className="text-[11px] text-slate-500 mt-1">Sekurang-kurangnya {input.min} aksara.</p>}</div>}
+            <div className="flex justify-end gap-2">
+              <Butang varian="lembut" onClick={onTutup} disabled={proses}>{onYa ? 'Batal' : 'Tutup'}</Butang>
+              {onYa && <Butang varian={bahaya ? 'bahaya' : 'utama'} onClick={ya} disabled={!sah || proses}>{proses && <Loader2 className="w-4 h-4 animate-spin" />}{labelYa || 'Ya, teruskan'}</Butang>}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ===================== APP =====================
+    function App() {
+      const [boot, setBoot] = useState(null);
+      const [ralatBoot, setRalatBoot] = useState(null);
+      const [transaksi, setTransaksi] = useState([]);
+      const [dibacaPada, setDibacaPada] = useState('');
+      const [memuat, setMemuat] = useState(false);
+      const [tab, setTab] = useState('dashboard');
+      const [lokasiPilihan, setLokasiPilihan] = useState('SEMUA');
+      const [dialog, setDialog] = useState(null);
+      const [toast, setToast] = useState(null);
+      const [menuBuka, setMenuBuka] = useState(false);
+      const [cariGlobal, setCariGlobal] = useState('');
+      const [cariHantar, setCariHantar] = useState({ q: '', n: 0 });
+
+      const paparToast = (mesej, jenis = 'ok') => { setToast({ mesej, jenis }); setTimeout(() => setToast(null), 4000); };
+      const paparMesej = (mesej, tajuk = 'Makluman') => setDialog({ tajuk, mesej });
+      const terimaData = (d) => { if (d && d.transaksi) { setTransaksi(d.transaksi.slice().sort((a, b) => (b.tarikh + b.diciptaPada).localeCompare(a.tarikh + a.diciptaPada))); setDibacaPada(d.dibacaPada); } if (d && d.mesej) paparToast(d.mesej); };
+
+      const muatData = useCallback(async () => {
+        setMemuat(true);
+        try { terimaData(await api('transaksi')); }
+        catch (e) { paparMesej(e.message, 'Gagal memuat data'); }
+        finally { setMemuat(false); }
+      }, []);
+
+      const [perluLogin, setPerluLogin] = useState(null); // { mesej } → papar skrin log masuk PAD
+      const mulakan = useCallback(() => {
+        setRalatBoot(null);
+        api('bootstrap').then(b => {
+          setPerluLogin(null); setBoot(b); setTab('dashboard');
+          setLokasiPilihan(b.kebenaran.lihatSemua ? 'SEMUA' : b.pengguna.lokasi);
+          muatData();
+        }).catch(e => {
+          if (['TIADA_EMEL', 'TIADA_AKSES', 'DOMAIN_DITOLAK', 'SESI_TAMAT'].includes(e.kod)) { setToken(null); setPerluLogin({ mesej: e.kod === 'SESI_TAMAT' ? e.message : '' }); }
+          else setRalatBoot(e);
+        });
+      }, []);
+      useEffect(() => { mulakan(); }, []);
+      useEffect(() => {
+        const h = (ev) => { setToken(null); setBoot(null); setTransaksi([]); setDialog(null); setPerluLogin({ mesej: ev.detail || 'Sesi anda telah tamat. Sila log masuk semula.' }); };
+        window.addEventListener('estok-sesi-tamat', h); return () => window.removeEventListener('estok-sesi-tamat', h);
+      }, []);
+      const logKeluar = () => setDialog({ tajuk: 'Log keluar', mesej: 'Log keluar daripada e-Stok?', labelYa: 'Log keluar', onYa: async () => {
+        try { await api('logout_pad'); } catch (e) {}
+        setToken(null); setBoot(null); setTransaksi([]); setDialog(null); setPerluLogin({ mesej: '' });
+      } });
+
+      const dataLokasi = useMemo(() => lokasiPilihan === 'SEMUA' ? transaksi : transaksi.filter(t => t.lokasi === lokasiPilihan), [transaksi, lokasiPilihan]);
+      const amaran = useMemo(() => boot ? kiraAmaran(transaksi, boot.tetapan.items, lokasiPilihan === 'SEMUA' ? boot.kebenaran.lokasiDilihat : [lokasiPilihan]) : [], [transaksi, boot, lokasiPilihan]);
+
+      if (perluLogin) return <SkrinLoginPad mesejAwal={perluLogin.mesej} onBerjaya={() => { setPerluLogin(null); mulakan(); }} />;
+      if (ralatBoot) return <SkrinTiadaAkses ralat={ralatBoot} />;
+      if (!boot) return <div className="min-h-screen flex items-center justify-center text-slate-500 text-sm gap-2 bg-[#eef2f8]"><Loader2 className="w-5 h-5 animate-spin" /> Mengesahkan akaun…</div>;
+
+      const { pengguna, kebenaran, tetapan } = boot;
+      const menu = [
+        { id: 'dashboard', label: 'Papan Pemuka', Icon: LayoutDashboard },
+        { id: 'transaksi', label: 'Transaksi', Icon: ArrowRightLeft },
+        { id: 'laporan', label: 'Laporan Bulanan', Icon: FileText },
+        ...(kebenaran.urusPengguna ? [{ id: 'pengguna', label: 'Pengguna', Icon: Users }] : []),
+        ...(kebenaran.audit ? [{ id: 'audit', label: 'Jejak Audit', Icon: History }] : [])
+      ];
+      const pilihTab = (id) => { setTab(id); setMenuBuka(false); window.scrollTo(0, 0); };
+      const hantarCari = (e) => { e.preventDefault(); setCariHantar(c => ({ q: cariGlobal, n: c.n + 1 })); pilihTab('transaksi'); };
+      const hariIni = boot.hariIni || hariIniLokal();
+      const k = { pengguna, kebenaran, tetapan, hariIni, transaksi, dataLokasi, lokasiPilihan, amaran, muatData, terimaData, paparMesej, paparToast, setDialog, pilihTab, cariHantar };
+      const panggilan = pengguna.nama.replace(/\s*\([^)]*\)\s*$/, '').replace(/^(En\.|Encik|Puan|Pn\.|Cik|Ustaz|Ustazah|Dr\.|Tuan)\s+/i, '').split(/\s+(bin|binti|bt|b\.)\s+/i)[0];
+      const inisial = panggilan.split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase();
+      const tajukTab = menu.find(m => m.id === tab)?.label;
+
+      const Sidebar = () => (
+        <div className="flex flex-col h-full">
+          <div className="px-5 pt-6 pb-5 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/15 ring-1 ring-white/25 flex items-center justify-center"><Package className="w-5 h-5 text-white" /></div>
+            <div className="leading-tight"><div className="text-base font-bold text-white">e-Stok JHEAIPP</div><div className="text-[11px] text-blue-100/80">Unit Pembangunan Keluarga</div></div>
+          </div>
+          <div className="px-5 pb-2 text-[10px] font-semibold uppercase tracking-widest text-blue-100/60">Menu</div>
+          <nav className="px-3 space-y-1 flex-1">
+            {menu.map(({ id, label, Icon }) => (
+              <button key={id} onClick={() => pilihTab(id)} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${tab === id ? 'bg-white text-brand-700 shadow-sm' : 'text-blue-50 hover:bg-white/10'}`}>
+                <Icon className="w-[18px] h-[18px]" />{label}
+                {id === 'dashboard' && amaran.length > 0 && <span className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full ${tab === id ? 'bg-red-50 text-red-600' : 'bg-red-500 text-white'}`}>{amaran.length}</span>}
+              </button>
+            ))}
+          </nav>
+          <div className="m-3 p-3 rounded-xl bg-white/10 ring-1 ring-white/15 text-[11px] text-blue-50">
+            <div className="flex items-center gap-1.5 font-semibold text-white">{pengguna.peranan === 'ADMIN_UPK' && <ShieldCheck className="w-3.5 h-3.5" />}{pengguna.labelPeranan}</div>
+            <div className="mt-0.5 text-blue-100/80 truncate">{pengguna.lokasi}</div>
+            <div className="mt-2 text-blue-100/60">Versi {boot.versi}</div>
+            {pengguna.jenisAkaun === 'PAD' && <button onClick={logKeluar} className="mt-3 w-full flex items-center justify-center gap-2 rounded-lg bg-white/15 hover:bg-white/25 py-2 text-xs font-semibold text-white"><LogOut className="w-3.5 h-3.5" />Log keluar</button>}
+          </div>
+        </div>
+      );
+
+      return (
+        <div className="min-h-screen bg-[#eef2f8] text-slate-800">
+          <aside className="no-print hidden lg:block fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#1f5fb0] to-[#173f7c] z-40"><Sidebar /></aside>
+          {menuBuka && (
+            <div className="no-print lg:hidden fixed inset-0 z-50">
+              <div className="absolute inset-0 bg-slate-900/40" onClick={() => setMenuBuka(false)} />
+              <aside className="absolute inset-y-0 left-0 w-72 bg-gradient-to-b from-[#1f5fb0] to-[#173f7c] shadow-xl"><button onClick={() => setMenuBuka(false)} className="absolute top-4 right-3 p-1.5 text-white/80"><X className="w-5 h-5" /></button><Sidebar /></aside>
+            </div>
+          )}
+
+          <div className="lg:ml-64">
+            <header className="no-print sticky top-0 z-30 px-3 md:px-5 pt-3 md:pt-4 pb-2 bg-[#eef2f8]">
+              <div className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 px-3 md:px-3 md:px-4 py-2.5 flex items-center gap-2 md:gap-3">
+                <button onClick={() => setMenuBuka(true)} className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100" aria-label="Menu"><Menu className="w-5 h-5" /></button>
+                <form onSubmit={hantarCari} className="relative flex-1 max-w-md">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <input value={cariGlobal} onChange={e => setCariGlobal(e.target.value)} placeholder="Cari transaksi, ID, rujukan…" className="w-full rounded-full bg-slate-50 ring-1 ring-slate-200 pl-10 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600/40" />
+                </form>
+                <div className="hidden md:flex items-center rounded-full bg-slate-50 ring-1 ring-slate-200 pl-3 pr-1.5 py-1">
+                  <MapPin className="h-4 w-4 mr-1.5 text-brand-600 flex-shrink-0" />
+                  <select className="bg-transparent text-sm font-medium text-slate-700 focus:outline-none max-w-[220px] py-1 disabled:opacity-100" value={lokasiPilihan} onChange={e => setLokasiPilihan(e.target.value)} disabled={!kebenaran.lihatSemua}>
+                    {kebenaran.lihatSemua && <option value="SEMUA">Semua Lokasi</option>}
+                    {kebenaran.lokasiDilihat.map(l => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </div>
+                <button onClick={muatData} disabled={memuat} title={dibacaPada ? `Data setakat ${dibacaPada.slice(11, 16)}` : 'Segar semula'} className="p-2 rounded-full text-slate-500 hover:bg-slate-100"><RefreshCw className={`w-[18px] h-[18px] ${memuat ? 'animate-spin text-brand-600' : ''}`} /></button>
+                <button onClick={() => pilihTab('dashboard')} title={`${amaran.length} amaran stok`} className="relative p-2 rounded-full text-slate-500 hover:bg-slate-100"><Bell className="w-[18px] h-[18px]" />{amaran.length > 0 && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white" />}</button>
+                {pengguna.jenisAkaun === 'PAD' && <button onClick={logKeluar} title="Log keluar" className="p-2 rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600"><LogOut className="w-[18px] h-[18px]" /></button>}
+                <div className="flex items-center gap-2.5 pl-1 md:pl-2 md:border-l md:border-slate-200">
+                  <div className="w-9 h-9 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center flex-shrink-0">{inisial}</div>
+                  <div className="hidden sm:block leading-tight min-w-0"><div className="text-sm font-semibold text-slate-800 truncate max-w-[190px]">Hai, {panggilan}</div><div className="text-[11px] text-slate-500">{fmtTarikh(hariIni)}</div></div>
+                </div>
+              </div>
+              {kebenaran.lihatSemua && (
+                <div className="md:hidden mt-2 flex items-center rounded-xl bg-white ring-1 ring-slate-200 px-3 py-1.5">
+                  <MapPin className="h-4 w-4 mr-1.5 text-brand-600" />
+                  <select className="bg-transparent text-sm font-medium text-slate-700 focus:outline-none w-full py-0.5" value={lokasiPilihan} onChange={e => setLokasiPilihan(e.target.value)}>
+                    <option value="SEMUA">Semua Lokasi</option>{kebenaran.lokasiDilihat.map(l => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </div>
+              )}
+            </header>
+
+            <main className="px-3 md:px-5 pb-10 pt-2">
+              {tab !== 'dashboard' && <h1 className="no-print text-lg font-bold text-slate-900 mb-3 px-1">{tajukTab}</h1>}
+              {tab === 'dashboard' && <PapanPemuka {...k} />}
+              {tab === 'transaksi' && <Transaksi {...k} />}
+              {tab === 'laporan' && <Laporan {...k} />}
+              <p className="text-center text-[11px] text-slate-400 mt-8 no-print">e-Stok JHEAIPP V{boot.versi} · Data terus daripada Google Sheet</p>
+            </main>
+          </div>
+
+          {dialog && <Dialog {...dialog} onTutup={() => setDialog(null)} />}
+          {toast && <div className={`fixed bottom-5 right-5 left-5 sm:left-auto z-[110] flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-sm font-medium no-print ${toast.jenis === 'ok' ? 'bg-slate-900 text-white' : 'bg-red-600 text-white'}`}>{toast.jenis === 'ok' ? <CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-400" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}{toast.mesej}</div>}
+        </div>
+      );
+    }
+
+    function SkrinTiadaAkses({ ralat }) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6 bg-[#eef2f8]">
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-8 text-center">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-brand-50 flex items-center justify-center mb-4"><Lock className="w-7 h-7 text-brand-600" /></div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-brand-600 mb-1">e-Stok JHEAIPP</div>
+            <h1 className="text-lg font-bold text-slate-900 mb-2">Akses tidak dibenarkan</h1>
+            <p className="text-sm text-slate-600 leading-relaxed">{ralat.message}</p>
+            <p className="text-[11px] text-slate-400 mt-6">Kod: {ralat.kod || 'RALAT'}</p>
+          </div>
+        </div>
+      );
+    }
+
+    // ===================== CARTA =====================
+    const WARNA = { masuk: '#1f4fd1', keluar: '#5b8def' };
+    const WARNA_KATEGORI = ['#1f4fd1', '#12a07a', '#f07b22', '#8b5cf6', '#e0457b'];
+    const WARNA_LAIN = '#cbd5e1';
+    const BULAN_PENDEK = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogo', 'Sep', 'Okt', 'Nov', 'Dis'];
+    const niceMax = (v) => { if (v <= 0) return 10; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
+    const fmtRingkas = (n) => n >= 1000 ? (n / 1000).toLocaleString('ms-MY', { maximumFractionDigits: 1 }) + 'k' : String(n);
+    const barAtasBulat = (x, y, w, h, r = 4) => { if (h <= 0) return ''; const rr = Math.min(r, h, w / 2); return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`; };
+
+    function CartaBar({ data }) {
+      const [hover, setHover] = useState(null);
+      const [jadual, setJadual] = useState(false);
+      const ref = React.useRef(null);
+      const [lebar, setLebar] = useState(640);
+      useEffect(() => {
+        if (!ref.current || !window.ResizeObserver) return;
+        const ro = new ResizeObserver(([e]) => setLebar(Math.max(280, Math.round(e.contentRect.width))));
+        ro.observe(ref.current); return () => ro.disconnect();
+      }, [jadual]);
+      const W = lebar, H = Math.max(200, Math.min(280, Math.round(lebar * 0.42))), pl = 44, pr = 8, pt = 12, pb = 28;
+      const max = niceMax(Math.max(...data.map(d => Math.max(d.masuk, d.keluar)), 0));
+      const iw = W - pl - pr, ih = H - pt - pb, gw = iw / data.length, bw = Math.min(26, gw * 0.3);
+      const y = v => pt + ih - (v / max) * ih;
+      return (
+        <div>
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <div className="flex items-center gap-4 text-xs text-slate-600">
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: WARNA.masuk }} />Masuk</span>
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: WARNA.keluar }} />Keluar</span>
+            </div>
+            <button onClick={() => setJadual(j => !j)} className="text-[11px] font-medium text-slate-500 hover:text-brand-700 px-2 py-1 rounded-md ring-1 ring-slate-200">{jadual ? 'Papar carta' : 'Papar jadual'}</button>
+          </div>
+          {jadual ? (
+            <table className="w-full text-sm"><thead className="text-xs text-slate-500"><tr><th className="text-left py-1.5">Bulan</th><th className="text-right">Masuk</th><th className="text-right">Keluar</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">{data.map(d => <tr key={d.kunci}><td className="py-1.5">{d.label}</td><td className="text-right tabular">{fmtNo(d.masuk)}</td><td className="text-right tabular">{fmtNo(d.keluar)}</td></tr>)}</tbody></table>
+          ) : (
+            <div className="relative" ref={ref}>
+              <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} className="block" role="img" aria-label="Carta stok masuk dan keluar mengikut bulan">
+                {[0, 0.25, 0.5, 0.75, 1].map(f => (
+                  <g key={f}><line x1={pl} x2={W - pr} y1={y(max * f)} y2={y(max * f)} stroke="#e2e8f0" strokeDasharray={f === 0 ? '' : '3 4'} /><text x={pl - 8} y={y(max * f) + 4} textAnchor="end" fontSize="11" fill="#94a3b8">{fmtRingkas(max * f)}</text></g>
+                ))}
+                {data.map((d, i) => {
+                  const cx = pl + gw * i + gw / 2;
+                  return (
+                    <g key={d.kunci} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+                      <rect x={pl + gw * i} y={pt} width={gw} height={ih} fill={hover === i ? '#f1f5f9' : 'transparent'} rx="6" />
+                      <path d={barAtasBulat(cx - bw - 1, y(d.masuk), bw, pt + ih - y(d.masuk))} fill={WARNA.masuk} />
+                      <path d={barAtasBulat(cx + 1, y(d.keluar), bw, pt + ih - y(d.keluar))} fill={WARNA.keluar} />
+                      <text x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill={hover === i ? '#1e293b' : '#64748b'} fontWeight={hover === i ? 600 : 400}>{d.label}</text>
+                    </g>
+                  );
+                })}
+              </svg>
+              {hover !== null && (
+                <div className="absolute pointer-events-none bg-slate-900 text-white rounded-lg px-3 py-2 text-xs shadow-lg" style={{ left: `${((pl + gw * hover + gw / 2) / W) * 100}%`, top: 0, transform: `translateX(${hover > data.length / 2 ? '-105%' : '5%'})` }}>
+                  <div className="font-semibold mb-1">{data[hover].labelPenuh}</div>
+                  <div className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: WARNA.masuk }} />Masuk <b className="ml-auto pl-3 tabular">{fmtNo(data[hover].masuk)}</b></div>
+                  <div className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: WARNA.keluar }} />Keluar <b className="ml-auto pl-3 tabular">{fmtNo(data[hover].keluar)}</b></div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function CartaDonut({ data, jumlah, labelTengah }) {
+      const [hover, setHover] = useState(null);
+      const R = 70, r = 46, C = 90;
+      let sudut = -Math.PI / 2;
+      const arka = data.map(d => {
+        const a = (d.nilai / jumlah) * Math.PI * 2, s = sudut, e = sudut + a; sudut = e;
+        const p = (rad, ang) => [C + rad * Math.cos(ang), C + rad * Math.sin(ang)];
+        const besar = a > Math.PI ? 1 : 0;
+        const [x1, y1] = p(R, s), [x2, y2] = p(R, e), [x3, y3] = p(r, e), [x4, y4] = p(r, s);
+        const path = data.length === 1 ? null : `M${x1},${y1}A${R},${R} 0 ${besar} 1 ${x2},${y2}L${x3},${y3}A${r},${r} 0 ${besar} 0 ${x4},${y4}Z`;
+        return { ...d, path };
+      });
+      const aktifD = hover !== null ? data[hover] : null;
+      return (
+        <div className="flex flex-col sm:flex-row lg:flex-col items-center gap-4">
+          <svg viewBox="0 0 180 180" className="w-40 h-40 flex-shrink-0" role="img" aria-label="Carta pecahan pengeluaran mengikut item">
+            {arka.map((d, i) => d.path
+              ? <path key={d.nama} d={d.path} fill={d.warna} stroke="#fff" strokeWidth="2" opacity={hover === null || hover === i ? 1 : 0.35} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
+              : <circle key={d.nama} cx={C} cy={C} r={(R + r) / 2} fill="none" stroke={d.warna} strokeWidth={R - r} />)}
+            <text x={C} y={C - 2} textAnchor="middle" fontSize="20" fontWeight="700" fill="#0f172a">{fmtNo(aktifD ? aktifD.nilai : jumlah)}</text>
+            <text x={C} y={C + 15} textAnchor="middle" fontSize="10" fill="#64748b">{aktifD ? `${Math.round(aktifD.nilai / jumlah * 100)}%` : labelTengah}</text>
+          </svg>
+          <ul className="w-full space-y-1.5 text-xs">
+            {data.map((d, i) => (
+              <li key={d.nama} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} className={`flex items-center gap-2 rounded-md px-1.5 py-1 ${hover === i ? 'bg-slate-50' : ''}`}>
+                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: d.warna }} />
+                <span className="text-slate-700 truncate">{d.nama}</span>
+                <span className="ml-auto tabular font-semibold text-slate-800">{fmtNo(d.nilai)}</span>
+                <span className="tabular text-slate-400 w-9 text-right">{Math.round(d.nilai / jumlah * 100)}%</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+
+    function kiraAmaran(transaksi, items, lokasiSenarai) {
+      const out = [];
+      lokasiSenarai.forEach(l => {
+        const r = kiraRingkasan(transaksi.filter(t => t.lokasi === l), items);
+        items.forEach(i => { const b = r[i.nama].akhir; if (b < 0 || (i.stokMin > 0 && b <= i.stokMin)) out.push({ lokasi: l, item: i.nama, baki: b, min: i.stokMin }); });
+      });
+      return out.sort((a, b) => (a.baki - a.min) - (b.baki - b.min));
+    }
+
+    // ===================== PAPAN PEMUKA =====================
+    function KadKPI({ label, nilai, sub, Icon, warna, onClick }) {
+      return (
+        <div className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 p-4 md:p-5">
+          <div className="flex items-start justify-between">
+            <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white shadow-sm" style={{ background: warna }}><Icon className="w-5 h-5" /></div>
+            {onClick && <button onClick={onClick} className="w-8 h-8 rounded-full bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center" aria-label={`Buka ${label}`}><ChevronRight className="w-4 h-4" /></button>}
+          </div>
+          <div className="mt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+          <div className="text-2xl md:text-[28px] font-bold text-slate-900 tabular leading-tight mt-0.5">{nilai}</div>
+          {sub && <div className="text-[11px] text-slate-500 mt-1">{sub}</div>}
+        </div>
+      );
+    }
+
+    function PapanPemuka({ tetapan, dataLokasi, transaksi, lokasiPilihan, kebenaran, hariIni, amaran, pilihTab }) {
+      const items = tetapan.items;
+      const semua = lokasiPilihan === 'SEMUA';
+      const bulanSemasa = hariIni.slice(0, 7);
+      const [semuaAmaran, setSemuaAmaran] = useState(false);
+      const baki = useMemo(() => kiraRingkasan(dataLokasi, items, { abaiPindahanDalaman: semua }), [dataLokasi, items, semua]);
+      const jumlahBaki = Object.values(baki).reduce((s, x) => s + Math.max(0, x.akhir), 0);
+
+      // 6 bulan terakhir
+      const siriBulan = useMemo(() => {
+        const [y0, m0] = bulanSemasa.split('-').map(Number);
+        const out = [];
+        for (let i = 5; i >= 0; i--) {
+          const d = new Date(y0, m0 - 1 - i, 1);
+          const kunci = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          out.push({ kunci, label: BULAN_PENDEK[d.getMonth()], labelPenuh: fmtBulan(kunci).replace(/^(\w)(\w*)/, (_, a, b) => a + b.toLowerCase()), masuk: 0, keluar: 0 });
+        }
+        dataLokasi.forEach(t => {
+          if (!aktif(t) || (semua && t.pasangan)) return;
+          const b = out.find(x => x.kunci === t.tarikh.slice(0, 7)); if (!b) return;
+          if (isMasuk(t)) b.masuk += t.kuantiti; else b.keluar += t.kuantiti;
+        });
+        return out;
+      }, [dataLokasi, bulanSemasa, semua]);
+      const bulanIniData = siriBulan[siriBulan.length - 1];
+      const txBulan = dataLokasi.filter(t => aktif(t) && t.tarikh.startsWith(bulanSemasa));
+
+      const donut = useMemo(() => {
+        const ikut = {};
+        txBulan.filter(t => !isMasuk(t) && !(semua && t.pasangan)).forEach(t => { ikut[t.item] = (ikut[t.item] || 0) + t.kuantiti; });
+        const susun = Object.entries(ikut).sort((a, b) => b[1] - a[1]);
+        const atas = susun.slice(0, 5).map(([nama, nilai], i) => ({ nama, nilai, warna: WARNA_KATEGORI[i] }));
+        const lain = susun.slice(5).reduce((s, x) => s + x[1], 0);
+        if (lain > 0) atas.push({ nama: 'Lain-lain', nilai: lain, warna: WARNA_LAIN });
+        return { data: atas, jumlah: susun.reduce((s, x) => s + x[1], 0) };
+      }, [txBulan, semua]);
+
+      const lokasiDisemak = semua ? kebenaran.lokasiDilihat : [lokasiPilihan];
+      const matriks = useMemo(() => { const m = {}; lokasiDisemak.forEach(l => { m[l] = kiraRingkasan(transaksi.filter(t => t.lokasi === l), items); }); return m; }, [transaksi, items, lokasiPilihan]);
+      const terkini = dataLokasi.filter(aktif).slice(0, 6);
+      const habis = amaran.filter(a => a.baki <= 0).length;
+      const namaBulan = bulanIniData.labelPenuh;
+      const th = 'text-left text-[11px] font-semibold text-slate-500 uppercase tracking-wide px-3 md:px-4 py-2.5';
+
+      return (
+        <div className="space-y-4 md:space-y-5">
+          <div className="px-1 flex flex-wrap items-end justify-between gap-2">
+            <div><h1 className="text-xl font-bold text-slate-900">Papan Pemuka</h1><p className="text-sm text-slate-500">{semua ? 'Keseluruhan negeri' : lokasiPilihan} · {namaBulan}</p></div>
+          </div>
+
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
+            <KadKPI label="Jumlah baki stok" nilai={fmtNo(jumlahBaki)} sub={`${items.length} jenis item`} Icon={Boxes} warna="#12a07a" onClick={() => document.getElementById('baki-stok')?.scrollIntoView({ behavior: 'smooth' })} />
+            <KadKPI label="Keluar bulan ini" nilai={fmtNo(bulanIniData.keluar)} sub={`Masuk ${fmtNo(bulanIniData.masuk)} unit`} Icon={TrendingDown} warna="#f07b22" onClick={() => pilihTab('laporan')} />
+            <KadKPI label="Stok rendah / habis" nilai={fmtNo(amaran.length)} sub={habis ? `${habis} habis atau negatif` : 'Tiada item habis'} Icon={AlertTriangle} warna="#e5484d" onClick={() => document.getElementById('amaran-stok')?.scrollIntoView({ behavior: 'smooth' })} />
+            <KadKPI label="Transaksi bulan ini" nilai={fmtNo(txBulan.length)} sub={`${fmtNo(dataLokasi.filter(aktif).length)} rekod aktif`} Icon={ArrowRightLeft} warna="#1f4fd1" onClick={() => pilihTab('transaksi')} />
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-4 md:gap-5 [&>*]:min-w-0">
+            <Kad className="lg:col-span-2" title="Stok Masuk & Keluar" actions={<span className="text-[11px] text-slate-500 bg-slate-50 ring-1 ring-slate-200 rounded-md px-2 py-1">6 bulan</span>}>
+              <div className="px-4 md:px-5 pb-4 pt-3"><CartaBar data={siriBulan} /></div>
+            </Kad>
+            <Kad title="Pengeluaran Ikut Item" actions={<span className="text-[11px] text-slate-500">{namaBulan}</span>}>
+              <div className="p-4 md:p-5">{donut.jumlah > 0 ? <CartaDonut data={donut.data} jumlah={donut.jumlah} labelTengah="unit keluar" /> : <div className="py-10 text-center text-sm text-slate-500">Tiada pengeluaran direkod bulan ini.</div>}</div>
+            </Kad>
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-4 md:gap-5 [&>*]:min-w-0">
+            <div id="amaran-stok">
+            <Kad title={<span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 text-red-500" />Amaran Stok Rendah</span>} actions={amaran.length > 5 && <button onClick={() => setSemuaAmaran(s => !s)} className="text-xs font-semibold text-brand-600 hover:underline">{semuaAmaran ? 'Ringkaskan' : `Lihat semua (${amaran.length})`}</button>}>
+              {amaran.length === 0 ? <div className="p-8 text-center text-sm text-slate-500"><CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-emerald-500" />Semua item melebihi paras minimum.</div> : (
+                <div className="overflow-x-auto"><table className="w-full text-sm">
+                  <thead className="bg-slate-50/80"><tr><th className={th}>Item</th><th className={`${th} hidden sm:table-cell`}>Lokasi</th><th className={`${th} text-right`}>Min</th><th className={`${th} text-right`}>Baki</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{amaran.slice(0, semuaAmaran ? 999 : 5).map((a, i) => { const st = statusStok(a.baki, a.min); return (
+                    <tr key={i}><td className="px-3 md:px-4 py-2.5"><div className="font-medium text-slate-800">{a.item}</div><div className="text-[11px] text-slate-500 sm:hidden">{a.lokasi}</div></td><td className="px-3 md:px-4 py-2.5 text-xs text-slate-600 hidden sm:table-cell">{a.lokasi}</td><td className="px-3 md:px-4 py-2.5 text-right tabular text-slate-500">{fmtNo(a.min)}</td><td className="px-3 md:px-4 py-2.5 text-right"><div className={`tabular font-bold ${a.baki <= 0 ? 'text-red-600' : 'text-amber-700'}`}>{fmtNo(a.baki)}</div><Lencana cls={st.cls}>{st.label}</Lencana></td></tr>
+                  ); })}</tbody>
+                </table></div>
+              )}
+            </Kad>
+            </div>
+            <Kad title="Transaksi Terkini" actions={<button onClick={() => pilihTab('transaksi')} className="text-xs font-semibold text-brand-600 hover:underline">Lihat semua</button>}>
+              <div className="overflow-x-auto"><table className="w-full text-sm">
+                <thead className="bg-slate-50/80"><tr><th className={th}>Tarikh</th><th className={th}>Item</th><th className={`${th} hidden sm:table-cell`}>Jenis</th><th className={`${th} text-right`}>Kuantiti</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">{terkini.map(t => (
+                  <tr key={t.id}><td className="px-3 md:px-4 py-2.5 tabular text-xs text-slate-600 whitespace-nowrap">{fmtTarikh(t.tarikh)}</td><td className="px-3 md:px-4 py-2.5"><div className="font-medium text-slate-800">{t.item}</div><div className="text-[11px] text-slate-500 truncate max-w-[180px]">{semua ? t.lokasi : (t.direkodOleh || '—')}</div></td><td className="px-3 md:px-4 py-2.5 text-xs text-slate-600 hidden sm:table-cell">{t.jenis}</td><td className={`px-3 md:px-4 py-2.5 text-right tabular font-bold ${isMasuk(t) ? 'text-emerald-700' : 'text-slate-800'}`}>{isMasuk(t) ? '+' : '−'}{fmtNo(t.kuantiti)}</td></tr>
+                ))}{terkini.length === 0 && <tr><td colSpan="4" className="px-4 py-8 text-center text-slate-500">Belum ada transaksi.</td></tr>}</tbody>
+              </table></div>
+            </Kad>
+          </div>
+
+          <div id="baki-stok">
+          <Kad title={semua ? 'Baki Stok Mengikut Lokasi' : 'Baki Stok Semasa'}>
+            <div className="overflow-x-auto"><table className={`w-full text-sm ${semua ? 'min-w-[960px]' : ''}`}>
+              <thead className="bg-slate-50/80"><tr>
+                <th className={`${th} sticky left-0 bg-slate-50`}>Item</th>
+                {semua ? lokasiDisemak.map(l => <th key={l} className={`${th} text-right normal-case`}>{l.replace('Daerah ', '').replace(' (HQ)', '')}</th>) : (<><th className={`${th} text-right hidden sm:table-cell`}>Masuk</th><th className={`${th} text-right hidden sm:table-cell`}>Keluar</th></>)}
+                <th className={`${th} text-right`}>{semua ? 'Jumlah' : 'Baki'}</th>{!semua && <th className={th}>Status</th>}
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">{items.map(i => { const b = baki[i.nama]; const st = statusStok(b.akhir, i.stokMin); return (
+                <tr key={i.nama} className="hover:bg-slate-50/60">
+                  <td className="px-3 md:px-4 py-2.5 font-medium text-slate-800 sticky left-0 bg-white">{i.nama}</td>
+                  {semua ? lokasiDisemak.map(l => { const v = matriks[l][i.nama].akhir; return <td key={l} className={`px-3 md:px-4 py-2.5 text-right tabular ${v < 0 ? 'text-red-600 font-bold' : (i.stokMin > 0 && v <= i.stokMin ? 'text-amber-700 font-semibold' : 'text-slate-700')}`}>{fmtNo(v)}</td>; })
+                    : (<><td className="px-3 md:px-4 py-2.5 text-right tabular text-slate-600 hidden sm:table-cell">{fmtNo(b.masuk)}</td><td className="px-3 md:px-4 py-2.5 text-right tabular text-slate-600 hidden sm:table-cell">{fmtNo(b.keluar)}</td></>)}
+                  <td className={`px-3 md:px-4 py-2.5 text-right tabular font-bold ${b.akhir < 0 ? 'text-red-600' : 'text-slate-900'}`}>{fmtNo(b.akhir)}</td>
+                  {!semua && <td className="px-3 md:px-4 py-2.5"><Lencana cls={st.cls}>{st.label}</Lencana></td>}
+                </tr>
+              ); })}</tbody>
+            </table></div>
+            {semua && <p className="px-3 md:px-4 py-2.5 text-[11px] text-slate-500 border-t border-slate-100">Angka oren = pada atau bawah paras minimum, merah = habis/negatif. Pindahan antara lokasi tidak dikira sebagai masuk/keluar di peringkat negeri.</p>}
+          </Kad>
+          </div>
+        </div>
+      );
+    }
+
+    // ===================== TRANSAKSI =====================
+    function Transaksi({ pengguna, kebenaran, tetapan, hariIni, transaksi, dataLokasi, lokasiPilihan, terimaData, paparMesej, setDialog, cariHantar }) {
+      const items = tetapan.items.map(i => i.nama);
+      const lokasiTulis = kebenaran.lokasiDitulis;
+      const bolehTulis = lokasiTulis.length > 0;
+      const isAdmin = pengguna.peranan === 'ADMIN_UPK';
+      const lokasiLalai = () => lokasiTulis.includes(lokasiPilihan) ? lokasiPilihan : lokasiTulis[0];
+      const kosong = () => ({ tarikh: hariIni, lokasi: lokasiLalai(), jenis: JENIS_TRANSAKSI[0], item: items[0] || '', kuantiti: '', siriKursus: '', jumlahPeserta: '', rujukan: '', catatan: '', lokasiPenerima: '', sebab: '' });
+      const [borang, setBorang] = useState(kosong);
+      const [editId, setEditId] = useState(null);
+      const [simpan, setSimpan] = useState(false);
+      const [cari, setCari] = useState(cariHantar ? cariHantar.q : ''); const [tItem, setTItem] = useState(''); const [tJenis, setTJenis] = useState(''); const [tBulan, setTBulan] = useState(''); const [papBatal, setPapBatal] = useState(false);
+      const [had, setHad] = useState(50);
+      useEffect(() => { if (cariHantar && cariHantar.n) setCari(cariHantar.q); }, [cariHantar && cariHantar.n]);
+      useEffect(() => { if (!editId && lokasiTulis.includes(lokasiPilihan)) setBorang(b => ({ ...b, lokasi: lokasiPilihan })); }, [lokasiPilihan]);
+
+      const set = (k) => (e) => setBorang(b => ({ ...b, [k]: e.target.value }));
+      const rekodEdit = editId ? transaksi.find(t => t.id === editId) : null;
+      const berpasangan = !!(rekodEdit && rekodEdit.pasangan);
+      const lokasiKawalan = (t) => { if (!t.pasangan || t.arah === 'Keluar') return t.lokasi; const p = transaksi.find(x => x.id === t.pasangan); return p ? p.lokasi : null; };
+      const bolehUbah = (t) => aktif(t) && lokasiTulis.includes(lokasiKawalan(t));
+
+      const jenisBerkesan = berpasangan ? rekodEdit.jenis : borang.jenis;
+      const keluar = !JENIS_MASUK.includes(jenisBerkesan);
+      const bakiSemasa = useMemo(() => transaksi.filter(t => aktif(t) && t.lokasi === borang.lokasi && t.item === borang.item && t.id !== editId).reduce((s, t) => s + (isMasuk(t) ? t.kuantiti : -t.kuantiti), 0), [transaksi, borang.lokasi, borang.item, editId]);
+      const qty = Number(borang.kuantiti) || 0;
+      const bakiSelepas = bakiSemasa + (keluar ? -qty : qty);
+
+      const hantar = async (paksa = false) => {
+        if (!(Number.isInteger(qty) && qty > 0)) return paparMesej('Sila masukkan kuantiti nombor bulat lebih daripada 0.');
+        setSimpan(true);
+        try {
+          const p = { ...borang, kuantiti: qty, paksa };
+          let d;
+          if (editId) d = await api('kemaskini', { ...p, id: editId });
+          else if (borang.jenis === 'Pindahan Keluar' && borang.lokasiPenerima) d = await api('pindahan', p);
+          else d = await api('tambah', p);
+          terimaData(d); setEditId(null); setBorang(kosong());
+        } catch (e) {
+          if (e.kod === 'BAKI_TIDAK_CUKUP' && kebenaran.paksaBaki && !paksa) {
+            setDialog({ tajuk: 'Baki tidak mencukupi', bahaya: true, labelYa: 'Paksa simpan', mesej: `${e.message}\n\nSimpan juga? Baki akan menjadi negatif.`, onYa: async () => { setDialog(null); await hantar(true); } });
+          } else paparMesej(e.message, 'Tidak disimpan');
+        } finally { setSimpan(false); }
+      };
+
+      const mulaEdit = (t) => { setEditId(t.id); setBorang({ tarikh: t.tarikh, lokasi: t.lokasi, jenis: t.jenis, item: t.item, kuantiti: t.kuantiti, siriKursus: t.siriKursus || '', jumlahPeserta: t.jumlahPeserta ?? '', rujukan: t.rujukan || '', catatan: t.catatan || '', lokasiPenerima: '', sebab: '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      const batal = (t, paksa = false) => setDialog({
+        tajuk: 'Padam rekod', bahaya: true, labelYa: 'Padam',
+        mesej: `${t.item} · ${fmtNo(t.kuantiti)} unit · ${fmtTarikh(t.tarikh)} · ${t.lokasi}${t.pasangan ? '\n\nIni rekod pindahan. Kedua-dua rekod (keluar & masuk) akan dipadam.' : ((t.jenis === 'Pindahan Keluar' || t.jenis === 'Pindahan Masuk') ? '\n\nIni rekod pindahan lama. Padam juga rekod pasangannya di lokasi satu lagi supaya baki kedua-dua lokasi tepat.' : '')}\n\nRekod akan dipadam daripada Google Sheet.`,
+        onYa: async (sebab) => {
+          try { terimaData(await api('batal', { id: t.id, sebab, paksa })); setDialog(null); if (editId === t.id) { setEditId(null); setBorang(kosong()); } }
+          catch (e) {
+            if (e.kod === 'BAKI_TIDAK_CUKUP' && kebenaran.paksaBaki && !paksa) setDialog({ tajuk: 'Pemadaman menjejaskan baki', bahaya: true, labelYa: 'Padam juga', mesej: e.message + '\n\nStok ini sudah digunakan. Padam juga?', onYa: async () => { try { terimaData(await api('batal', { id: t.id, sebab, paksa: true })); setDialog(null); } catch (e2) { paparMesej(e2.message, 'Gagal'); } } });
+            else paparMesej(e.message, 'Gagal dipadam');
+          }
+        }
+      });
+
+      const senarai = useMemo(() => {
+        const q = cari.trim().toLowerCase();
+        return dataLokasi.filter(t => (papBatal || aktif(t)) && (!tItem || t.item === tItem) && (!tJenis || t.jenis === tJenis) && (!tBulan || t.tarikh.startsWith(tBulan)) &&
+          (!q || [t.id, t.item, t.jenis, t.rujukan, t.siriKursus, t.catatan, t.direkodOleh, t.lokasi].join(' ').toLowerCase().includes(q)));
+      }, [dataLokasi, cari, tItem, tJenis, tBulan, papBatal]);
+      const bilBatal = dataLokasi.filter(t => !aktif(t)).length;
+
+      return (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 [&>*]:min-w-0">
+          {bolehTulis ? (
+          <Kad className="lg:col-span-4 h-fit lg:sticky lg:top-24" title={<span className={`flex items-center gap-2 ${editId ? 'text-blue-700' : ''}`}>{editId ? <Edit className="w-4 h-4" /> : <PlusCircle className="w-4 h-4" />}{editId ? 'Kemaskini Rekod' : 'Rekod Transaksi Baharu'}</span>}>
+            <form onSubmit={e => { e.preventDefault(); hantar(); }} className="p-5 grid grid-cols-2 gap-3.5">
+              {editId && <div className="col-span-2 text-[11px] text-slate-500 -mb-1">ID: <span className="font-mono">{editId}</span></div>}
+              <Medan label="Lokasi" nota={editId && !isAdmin ? 'Lokasi rekod hanya boleh diubah oleh Admin UPK.' : null}>
+                <select className={inputCls} value={borang.lokasi} onChange={set('lokasi')} disabled={simpan || (editId && (!isAdmin || berpasangan)) || lokasiTulis.length === 1}>{(editId && !lokasiTulis.includes(borang.lokasi) ? [borang.lokasi] : lokasiTulis).map(l => <option key={l} value={l}>{l}</option>)}</select>
+              </Medan>
+              <Medan label="Tarikh" span={1}><input type="date" max={hariIni} required className={inputCls} value={borang.tarikh} onChange={set('tarikh')} disabled={simpan} /></Medan>
+              <Medan label="Kuantiti" span={1}><input type="number" inputMode="numeric" min="1" step="1" required className={`${inputCls} tabular ${keluar && bakiSelepas < 0 ? 'border-red-400 ring-1 ring-red-200' : ''}`} value={borang.kuantiti} onChange={set('kuantiti')} disabled={simpan} /></Medan>
+              <Medan label="Item"><select className={inputCls} value={borang.item} onChange={set('item')} disabled={simpan}>{items.map(i => <option key={i}>{i}</option>)}</select></Medan>
+              <Medan label="Jenis transaksi"><select className={inputCls} value={jenisBerkesan} onChange={set('jenis')} disabled={simpan || berpasangan}>{JENIS_TRANSAKSI.map(j => <option key={j}>{j}</option>)}</select></Medan>
+              <div className="col-span-2 -mt-1 text-[11px] flex items-center justify-between rounded-md bg-slate-50 ring-1 ring-slate-200 px-3 py-1.5"><span className="text-slate-500">Baki {borang.item} di lokasi ini</span><span className={`font-semibold tabular ${bakiSelepas < 0 ? 'text-red-700' : 'text-slate-800'}`}>{fmtNo(bakiSemasa)}{qty > 0 && ` → ${fmtNo(bakiSelepas)}`}</span></div>
+              {!editId && borang.jenis === 'Pindahan Keluar' && (
+                <Medan label="Pindahan ke lokasi" nota="Pilih lokasi penerima supaya rekod Pindahan Masuk dicipta serentak di sana.">
+                  <select className={inputCls} value={borang.lokasiPenerima} onChange={set('lokasiPenerima')}><option value="">Tiada (keluar ke pihak luar)</option>{kebenaran.lokasiDilihat.concat(tetapan.lokasi.map(l => l.nama)).filter((l, i, a) => a.indexOf(l) === i && l !== borang.lokasi).map(l => <option key={l}>{l}</option>)}</select>
+                </Medan>
+              )}
+              {berpasangan && <div className="col-span-2 text-[11px] text-blue-800 bg-blue-50 ring-1 ring-blue-100 rounded-md px-3 py-2">Rekod pindahan berpasangan. Tarikh, item, kuantiti, rujukan dan catatan dikemaskini pada kedua-dua lokasi.</div>}
+              {jenisBerkesan === 'Pengeluaran Kursus' && (<>
+                <Medan label="Siri kursus" span={1}><input className={inputCls} placeholder="Siri 1/2026" value={borang.siriKursus} onChange={set('siriKursus')} disabled={simpan} /></Medan>
+                <Medan label="Jumlah peserta" span={1}><input type="number" inputMode="numeric" min="0" className={inputCls} value={borang.jumlahPeserta} onChange={set('jumlahPeserta')} disabled={simpan} /></Medan>
+              </>)}
+              <Medan label="No. DO / Rujukan"><input className={inputCls} value={borang.rujukan} onChange={set('rujukan')} disabled={simpan} /></Medan>
+              <Medan label="Catatan"><textarea rows="2" className={`${inputCls} resize-none`} value={borang.catatan} onChange={set('catatan')} disabled={simpan} /></Medan>
+              <div className="col-span-2 flex gap-2 pt-1">
+                <Butang type="submit" varian={editId ? 'biru' : 'utama'} className="flex-1 py-2.5" disabled={simpan}>{simpan && <Loader2 className="w-4 h-4 animate-spin" />}{editId ? 'Simpan Perubahan' : 'Simpan Transaksi'}</Butang>
+                {editId && <Butang type="button" varian="lembut" onClick={() => { setEditId(null); setBorang(kosong()); }}>Batal</Butang>}
+              </div>
+            </form>
+          </Kad>
+          ) : (
+            <Kad className="lg:col-span-4 h-fit"><div className="p-5 flex items-start gap-3 text-sm text-slate-600"><Eye className="w-5 h-5 text-slate-400 flex-shrink-0" /><div><div className="font-semibold text-slate-800">Akaun paparan sahaja</div>Akaun ini boleh menyemak transaksi dan laporan sahaja.</div></div></Kad>
+          )}
+
+          <Kad className="lg:col-span-8" title={`Senarai Transaksi (${fmtNo(senarai.length)})`} actions={bilBatal > 0 && <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer"><input type="checkbox" checked={papBatal} onChange={e => setPapBatal(e.target.checked)} />Papar dibatal ({bilBatal})</label>}>
+            <div className="p-3 border-b border-slate-100 grid grid-cols-2 md:grid-cols-4 gap-2">
+              <div className="relative col-span-2 md:col-span-1"><Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /><input className={`${inputCls} pl-8 py-1.5`} placeholder="Cari ID, rujukan, siri…" value={cari} onChange={e => setCari(e.target.value)} /></div>
+              <select className={`${inputCls} py-1.5`} value={tItem} onChange={e => setTItem(e.target.value)}><option value="">Semua item</option>{items.map(i => <option key={i}>{i}</option>)}</select>
+              <select className={`${inputCls} py-1.5`} value={tJenis} onChange={e => setTJenis(e.target.value)}><option value="">Semua jenis</option>{JENIS_TRANSAKSI.map(j => <option key={j}>{j}</option>)}</select>
+              <input type="month" className={`${inputCls} py-1.5`} value={tBulan} onChange={e => setTBulan(e.target.value)} />
+            </div>
+            <div className="overflow-x-auto"><table className="w-full text-sm">
+              <thead className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wide"><tr><th className="text-left font-semibold px-3 md:px-4 py-2.5">Tarikh</th>{lokasiPilihan === 'SEMUA' && <th className="text-left font-semibold px-3 py-2.5 hidden md:table-cell">Lokasi</th>}<th className="text-left font-semibold px-3 py-2.5">Butiran</th><th className="text-right font-semibold px-3 py-2.5">Kuantiti</th>{bolehTulis && <th className="px-3 py-2.5 w-20"></th>}</tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {senarai.slice(0, had).map(t => { const ubah = bolehUbah(t); const batalTx = !aktif(t); return (
+                  <tr key={t.id} className={`align-top ${editId === t.id ? 'bg-blue-50' : batalTx ? 'bg-slate-50/70' : 'hover:bg-slate-50'}`}>
+                    <td className="px-3 md:px-4 py-2.5 whitespace-nowrap tabular text-slate-700">{fmtTarikh(t.tarikh)}</td>
+                    {lokasiPilihan === 'SEMUA' && <td className="px-3 py-2.5 text-xs text-slate-600 max-w-[150px] hidden md:table-cell">{t.lokasi}</td>}
+                    <td className="px-3 py-2.5">
+                      <div className={`font-semibold ${batalTx ? 'line-through text-slate-400' : 'text-slate-800'}`}>{t.item}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <Lencana cls={batalTx ? 'bg-slate-100 text-slate-500 ring-slate-200' : isMasuk(t) ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-slate-100 text-slate-700 ring-slate-200'}>{t.jenis}</Lencana>
+                        {t.pasangan && <Lencana cls="bg-blue-50 text-blue-700 ring-blue-200">Pindahan</Lencana>}
+                        {batalTx && <Lencana cls="bg-red-50 text-red-700 ring-red-200">BATAL</Lencana>}
+                        {lokasiPilihan === 'SEMUA' && <span className="text-[11px] text-slate-500 md:hidden">{t.lokasi}</span>}
+                        {t.rujukan && <span className="text-[11px] text-slate-500">Ruj: {t.rujukan}</span>}
+                        {t.siriKursus && <span className="text-[11px] text-slate-500">{t.siriKursus}{t.jumlahPeserta !== '' && t.jumlahPeserta != null ? ` · ${t.jumlahPeserta} peserta` : ''}</span>}
+                      </div>
+                      {t.catatan && <div className="text-[11px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5 mt-1 inline-block">{t.catatan}</div>}
+                      {batalTx && <div className="text-[11px] text-red-700 mt-1">Dibatal oleh {t.dibatalOleh} pada {fmtMasa(t.dibatalPada)}: {t.sebabBatal}</div>}
+                      <div className="text-[11px] text-slate-400 mt-1">{t.direkodOleh || '—'}{t.dikemaskiniOleh && ` · dikemaskini ${t.dikemaskiniOleh} ${fmtMasa(t.dikemaskiniPada)}`}</div>
+                    </td>
+                    <td className={`px-3 py-2.5 text-right tabular font-bold text-base whitespace-nowrap ${batalTx ? 'text-slate-400 line-through' : isMasuk(t) ? 'text-emerald-700' : 'text-slate-800'}`}>{isMasuk(t) ? '+' : '−'}{fmtNo(t.kuantiti)}</td>
+                    {bolehTulis && <td className="px-3 py-2.5">{ubah ? (
+                      <div className="flex justify-end gap-1.5">
+                        <button onClick={() => mulaEdit(t)} className="p-1.5 rounded-md text-blue-700 hover:bg-blue-50 ring-1 ring-blue-200" title="Kemaskini"><Edit className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => batal(t)} className="p-1.5 rounded-md text-red-700 hover:bg-red-50 ring-1 ring-red-200" title="Padam"><Trash2 className="w-3.5 h-3.5" /></button>
+                      </div>) : !batalTx && <div className="flex justify-end text-slate-300" title="Dikawal oleh lokasi lain"><Lock className="w-3.5 h-3.5" /></div>}
+                    </td>}
+                  </tr>
+                ); })}
+                {senarai.length === 0 && <tr><td colSpan="5" className="px-4 py-10 text-center text-sm text-slate-500">Tiada transaksi sepadan.</td></tr>}
+              </tbody>
+            </table></div>
+            {senarai.length > had && <div className="p-3 text-center border-t border-slate-100"><button onClick={() => setHad(h => h + 50)} className="text-sm font-medium text-brand-700 hover:underline">Papar 50 lagi ({fmtNo(senarai.length - had)} berbaki)</button></div>}
+          </Kad>
+        </div>
+      );
+    }
+
+    // ===================== LAPORAN =====================
+    function Laporan({ pengguna, tetapan, hariIni, dataLokasi, lokasiPilihan, paparMesej, paparToast }) {
+      const [bulan, setBulan] = useState(hariIni.slice(0, 7));
+      const [pengesah, setPengesah] = useState('');
+      const [bp, setBp] = useState(false);
+      const [proses, setProses] = useState(false);
+      const [arkib, setArkib] = useState(null);
+      const [y, m] = bulan.split('-').map(Number);
+      const dari = `${bulan}-01`, hingga = `${bulan}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+      const semua = lokasiPilihan === 'SEMUA';
+      const hq = tetapan.lokasi[0] && tetapan.lokasi[0].nama;
+      const data = useMemo(() => kiraRingkasan(dataLokasi, tetapan.items, { dari, hingga, abaiPindahanDalaman: semua }), [dataLokasi, tetapan, bulan, semua]);
+      const txBulan = dataLokasi.filter(t => aktif(t) && t.tarikh >= dari && t.tarikh <= hingga);
+      const kursus = txBulan.filter(t => t.jenis === 'Pengeluaran Kursus');
+      const siri = [...new Set(kursus.map(t => t.siriKursus).filter(Boolean))];
+      const peserta = kursus.reduce((s, t) => s + (Number(t.jumlahPeserta) || 0), 0);
+      const peringkatUPK = semua || lokasiPilihan === hq;
+      const pengesahInfo = peringkatUPK ? { gelaran: 'Penolong Pengarah', jabatan: ['Bahagian Undang-Undang Keluarga Islam', 'Jabatan Hal Ehwal Agama Islam Pulau Pinang'] } : { gelaran: 'Pegawai Tadbir Agama', jabatan: [`Pejabat Agama Islam ${lokasiPilihan}`] };
+      const pejabat = peringkatUPK ? 'UPK BUUKI, JHEAIPP' : `Pejabat Agama Islam ${lokasiPilihan}`;
+      const masaJana = new Date();
+
+      const janaPDF = async () => {
+        if (!window.html2pdf) return paparMesej('Modul PDF belum dimuatkan. Cuba lagi sebentar.');
+        setProses(true); setArkib(null);
+        try {
+          const worker = window.html2pdf().set({ margin: [0.4, 0.5], filename: `Laporan Stok ${bulan}.pdf`, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' } }).from(document.getElementById('laporan-cetak'));
+          const uri = await worker.output('datauristring');
+          const r = await api('upload_pdf', { lokasi: lokasiPilihan, bulan, data: uri.split(',')[1] });
+          setArkib(r); paparToast('Laporan disimpan ke arkib Google Drive');
+          try { await worker.save(); } catch (e) { /* muat turun mungkin disekat dalam iframe; pautan Drive tetap tersedia */ }
+        } catch (e) { paparMesej(e.message, 'Gagal menjana laporan'); }
+        finally { setProses(false); }
+      };
+      const th = 'border border-slate-700 px-2 py-1.5 font-semibold', td = 'border border-slate-700 px-2 py-1.5';
+      return (
+        <div className="max-w-4xl mx-auto space-y-4">
+          <Kad className="no-print"><div className="p-4 grid md:grid-cols-[1fr_1.3fr_auto] gap-3 items-end">
+            <Medan label="Bulan laporan"><input type="month" max={hariIni.slice(0, 7)} value={bulan} onChange={e => { setBulan(e.target.value); setArkib(null); }} className={inputCls} /></Medan>
+            <Medan label="Pegawai pengesah"><div className="flex gap-2"><input value={pengesah} onChange={e => setPengesah(e.target.value.toUpperCase())} placeholder="Nama (pilihan)" className={inputCls} /><label className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap px-2.5 rounded-lg ring-1 ring-slate-300 cursor-pointer"><input type="checkbox" checked={bp} onChange={e => setBp(e.target.checked)} />b.p.</label></div></Medan>
+            <div className="flex gap-2"><Butang varian="garis" onClick={() => { try { window.print(); } catch (e) { paparMesej('Cetakan tidak disokong di sini. Guna PDF.'); } }}><Printer className="w-4 h-4" />Cetak</Butang><Butang onClick={janaPDF} disabled={proses}>{proses ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}PDF & Arkib</Butang></div>
+          </div>
+          {arkib && arkib.url && <div className="px-4 pb-4"><a href={arkib.url} target="_blank" rel="noopener" className="flex items-center gap-2 text-sm text-brand-700 bg-brand-50 ring-1 ring-brand-100 rounded-lg px-3 py-2 hover:bg-brand-100"><ExternalLink className="w-4 h-4" />Buka PDF di Google Drive: {arkib.namaFail}</a></div>}
+          </Kad>
+          <div id="laporan-cetak" className="bg-white p-8 md:p-10 border border-slate-300 shadow-sm text-slate-900">
+            <div className="flex justify-between text-xs mb-4"><span>e-Stok JHEAIPP</span><span className="font-semibold">No. Fail: {tetapan.konfig.NO_FAIL || '.......................................'}</span></div>
+            <div className="flex flex-col items-center text-center mb-6">
+              <img src="https://i.postimg.cc/cCxL0BL6/LOGO_PULAU_PINANG.png" alt="Logo Pulau Pinang" className="h-20 mb-3" crossOrigin="anonymous" />
+              <div className="text-xs font-semibold uppercase tracking-wide">Jabatan Hal Ehwal Agama Islam Pulau Pinang</div>
+              <h1 className="text-base font-bold uppercase mt-1">Laporan Bulanan Stok Kursus Praperkahwinan Islam</h1>
+              <div className="w-24 border-t-2 border-slate-900 my-2" />
+            </div>
+            <table className="text-sm mb-5"><tbody>
+              <tr><td className="pr-3 py-0.5 font-semibold">Pusat / Daerah</td><td className="pr-2">:</td><td className="uppercase">{semua ? 'Keseluruhan negeri (semua pusat & daerah)' : lokasiPilihan}</td></tr>
+              <tr><td className="pr-3 py-0.5 font-semibold">Tempoh</td><td className="pr-2">:</td><td>{fmtTarikh(dari)} hingga {fmtTarikh(hingga)} ({fmtBulan(bulan)})</td></tr>
+              <tr><td className="pr-3 py-0.5 font-semibold">Bil. transaksi</td><td className="pr-2">:</td><td>{fmtNo(txBulan.length)}</td></tr>
+            </tbody></table>
+            <table className="w-full border-collapse text-sm mb-2">
+              <thead><tr className="bg-slate-100"><th className={`${th} w-10`}>Bil.</th><th className={`${th} text-left`}>Nama Item</th><th className={`${th} text-right`}>Baki Awal</th><th className={`${th} text-right`}>Masuk</th><th className={`${th} text-right`}>Keluar</th><th className={`${th} text-right`}>Baki Akhir</th></tr></thead>
+              <tbody>{tetapan.items.map((i, x) => { const d = data[i.nama]; return <tr key={i.nama}><td className={`${td} text-center`}>{x + 1}</td><td className={td}>{i.nama}</td><td className={`${td} text-right tabular`}>{fmtNo(d.awal)}</td><td className={`${td} text-right tabular`}>{fmtNo(d.masuk)}</td><td className={`${td} text-right tabular`}>{fmtNo(d.keluar)}</td><td className={`${td} text-right tabular font-bold bg-slate-50`}>{fmtNo(d.akhir)}</td></tr>; })}</tbody>
+            </table>
+            <p className="text-[11px] text-slate-600 mb-5">Baki Akhir = Baki Awal + Masuk − Keluar, setakat {fmtTarikh(hingga)}. {semua && ' Pindahan antara lokasi tidak dikira sebagai masuk/keluar di peringkat negeri.'}</p>
+            {kursus.length > 0 && <div className="text-sm mb-6"><span className="font-semibold">Pengeluaran kursus:</span> {fmtNo(siri.length)} siri{siri.length ? ` (${siri.join(', ')})` : ''}, {fmtNo(peserta)} peserta direkodkan.</div>}
+            <div className="grid grid-cols-2 gap-10 text-sm mt-12">
+              <div><p className="mb-16">Disediakan oleh:</p><div className="border-t border-slate-900 pt-2 text-xs uppercase"><div className="font-bold">{pengguna.nama}</div>{pengguna.jawatan && <div>{pengguna.jawatan}</div>}<div>{pejabat}</div><div className="normal-case mt-1">Tarikh: ...............................</div></div></div>
+              <div><p className="mb-16">Disemak & disahkan oleh:</p><div className="border-t border-slate-900 pt-2 text-xs uppercase">{pengesah && <div className="font-bold">{pengesah}</div>}<div className="font-bold">{bp ? 'b.p. ' : ''}{pengesahInfo.gelaran}</div>{pengesahInfo.jabatan.map(j => <div key={j}>{j}</div>)}<div className="normal-case mt-1">Tarikh: ...............................</div></div></div>
+            </div>
+            <div className="mt-10 pt-2 border-t border-slate-200 text-[10px] text-slate-500 flex justify-between gap-4"><span>Dijana oleh Sistem e-Stok JHEAIPP</span><span>{fmtTarikh(hariIni)} {masaJana.toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })}</span></div>
+          </div>
+        </div>
+      );
+    }
+
+    // ===================== LOG MASUK (V2.1: nama + kata laluan seperti V2) =====================
+    function SkrinLoginPad({ mesejAwal, onBerjaya }) {
+      const [nama, setNama] = useState('');
+      const [namaManual, setNamaManual] = useState('');
+      const [kata, setKata] = useState('');
+      const [ralatTeks, setRalatTeks] = useState(mesejAwal || '');
+      const kerani = nama.startsWith('Kerani Pusat');
+      const hantarLogin = (e) => {
+        e.preventDefault(); setRalatTeks('');
+        if (!nama) return setRalatTeks('Sila pilih nama anda.');
+        if (kerani && namaManual.trim().length < 3) return setRalatTeks('Sila isi nama penuh anda.');
+        if (kata !== KATA_LALUAN) { setKata(''); return setRalatTeks('Kata laluan salah. Sila cuba lagi.'); }
+        const u = SENARAI_PENGGUNA.find(p => p.nama === nama);
+        setSesi({ nama: kerani ? `${namaManual.trim().toUpperCase()} (${u.lokasi})` : u.nama, peranan: u.peranan, lokasi: u.lokasi });
+        onBerjaya();
+      };
+      return (
+        <div className="min-h-screen grid lg:grid-cols-[1.1fr_1fr] bg-[#eef2f8]">
+          <div className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-[#1f5fb0] to-[#173f7c] text-white p-12">
+            <div className="flex items-center gap-3"><div className="w-11 h-11 rounded-xl bg-white/15 ring-1 ring-white/25 flex items-center justify-center"><Package className="w-6 h-6" /></div><div><div className="font-bold">e-Stok JHEAIPP</div><div className="text-xs text-blue-100/80">Unit Pembangunan Keluarga</div></div></div>
+            <div>
+              <h1 className="text-3xl font-bold leading-tight">Sistem Stok Kursus<br />Praperkahwinan Islam</h1>
+              <p className="mt-4 text-blue-100/85 max-w-md text-sm leading-relaxed">Rekod penerimaan, pengeluaran dan pindahan stok bagi UPK BUUKI dan semua Pejabat Agama Daerah.</p>
+            </div>
+            <div className="text-xs text-blue-100/60">Bahagian Undang-Undang Keluarga Islam (JHEAIPP)</div>
+          </div>
+          <div className="flex items-center justify-center p-5">
+            <div className="w-full max-w-sm bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 p-6 md:p-7">
+              <img src="https://i.postimg.cc/zB2rDqSx/Islamic-family-law-logo-design.png" alt="Logo" className="h-20 mx-auto mb-3 object-contain" crossOrigin="anonymous" />
+              <h2 className="text-xl font-bold text-slate-900 text-center">Log masuk</h2>
+              <p className="text-sm text-slate-500 mb-5 text-center">Sistem e-Stok · Unit Pembangunan Keluarga</p>
+              <form onSubmit={hantarLogin} className="space-y-3.5">
+                <Medan label="Nama pengguna">
+                  <div className="relative"><User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <select className={`${inputCls} pl-9 py-2.5`} value={nama} onChange={e => { setNama(e.target.value); setNamaManual(''); }}>
+                      <option value="">Pilih nama pengguna</option>
+                      {SENARAI_PENGGUNA.map(u => <option key={u.nama} value={u.nama}>{u.nama}</option>)}
+                    </select></div>
+                </Medan>
+                {kerani && <Medan label="Nama penuh anda" nota="Nama ini direkod pada setiap transaksi."><input className={`${inputCls} py-2.5`} placeholder="Cth: Siti Aminah binti Yusof" value={namaManual} onChange={e => setNamaManual(e.target.value.toUpperCase())} /></Medan>}
+                <Medan label="Kata laluan">
+                  <div className="relative"><Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    <input type="password" autoComplete="current-password" className={`${inputCls} pl-9 py-2.5`} value={kata} onChange={e => setKata(e.target.value)} required /></div>
+                </Medan>
+                {ralatTeks && <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2"><AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />{ralatTeks}</div>}
+                <Butang type="submit" className="w-full py-2.5"><LogIn className="w-4 h-4" />Log masuk</Butang>
+              </form>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

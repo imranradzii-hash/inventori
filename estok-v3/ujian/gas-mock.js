@@ -35,6 +35,8 @@ class Sheet {
   getLastColumn() { return this.data.reduce((m, r) => { let n = r.length; while (n > 0 && (r[n - 1] === '' || r[n - 1] == null)) n--; return Math.max(m, n); }, 0); }
   _ensure(r, c) { while (this.data.length < r) this.data.push([]); this.data.forEach(row => { while (row.length < c) row.push(''); }); }
   getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
+  getDataRange() { return this.getRange(1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); }
+  deleteRow(r) { this.data.splice(r - 1, 1); return this; }
   appendRow(arr) { const r = this.getLastRow() + 1; this.getRange(r, 1, 1, arr.length).setValues([arr]); return this; }
   setFrozenRows(n) { this.frozen = n; return this; }
   insertRows() {}
@@ -73,7 +75,7 @@ class Spreadsheet {
   getSpreadsheetTimeZone() { return this.tz; }
 }
 
-function createEnv() {
+function createEnv(opts = {}) {
   const ss = new Spreadsheet();
   const props = {};
   const cache = {};
@@ -107,11 +109,12 @@ function createEnv() {
           return { getUrl: () => 'https://drive.google.com/file/d/' + f.id, getId: () => f.id, setDescription: d => { f.desc = d; } }; }
       })
     },
+    ContentService: { createTextOutput: t => ({ t, setMimeType() { return this; }, getContent() { return t; } }), MimeType: { JSON: 'json' } },
     HtmlService: { createHtmlOutputFromFile: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }), XFrameOptionsMode: { DEFAULT: 1, ALLOWALL: 2 } }
   };
   const ctx = vm.createContext(sandbox);
-  const dir = path.join(__dirname, '..', 'src');
-  const kod = ['Code.gs', 'Database.gs', 'Auth.gs', 'Inventory.gs', 'Audit.gs', 'Drive.gs'].map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n;\n');
+  const dir = opts.dir || path.join(__dirname, '..', 'src');
+  const kod = (opts.files || ['Code.gs', 'Database.gs', 'Auth.gs', 'Inventory.gs', 'Audit.gs', 'Drive.gs']).map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n;\n');
   vm.runInContext(kod, ctx, { filename: 'estok-v3.gs' });
   env.ctx = ctx;
   env.call = (fn, ...args) => vm.runInContext(fn, ctx)(...args);

@@ -1,0 +1,1106 @@
+<!DOCTYPE html><html lang="ms"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Panduan Pasang e-Stok V2.1</title>
+<style>:root{--b:#1f4fd1}*{box-sizing:border-box}body{margin:0;background:#eef2f8;color:#0f172a;font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:linear-gradient(135deg,#1f5fb0,#173f7c);color:#fff;padding:26px 16px}header div,main{max-width:820px;margin:0 auto}header h1{margin:0 0 4px;font-size:22px}header p{margin:0;opacity:.85;font-size:14px}
+main{padding:16px}.l{display:flex;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:16px;margin:10px 0}.l.siap{opacity:.6}
+.t{display:flex;flex-direction:column;align-items:center;gap:4px}.t input{width:20px;height:20px;accent-color:var(--b)}.t span{font-weight:800;color:var(--b)}
+.i{flex:1;min-width:0}.i h3{margin:0 0 6px;font-size:15.5px}ol{padding-left:20px;margin:6px 0}code{background:#eef3ff;color:#16388f;padding:1px 6px;border-radius:6px;font-size:13px}kbd{border:1px solid #e2e8f0;border-bottom-width:2px;border-radius:5px;padding:0 5px;font-size:12px}
+.nota{color:#64748b;font-size:13px}.fail{border:1px solid #e2e8f0;border-radius:12px;margin:10px 0;overflow:hidden}.fh{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#f8fafc}.fh span{font-size:12px;color:#64748b;margin-right:auto}
+.salin{border:0;background:var(--b);color:#fff;font-weight:600;border-radius:10px;padding:8px 14px;cursor:pointer}.salin.ok{background:#12a07a}summary{cursor:pointer;padding:6px 12px;font-size:12.5px;color:#64748b}pre{margin:0;max-height:260px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:12px;font-size:12px}
+.ringkas{background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px 16px;font-size:14px}.ringkas li{margin:2px 0}</style></head><body>
+<header><div><h1>Pasang e-Stok V2.1</h1><p>Google Sites & Apps Script sedia ada · 2 fail · ±10 minit · data tidak diubah</p></div></header><main>
+<div class="ringkas"><b>Apa yang berubah:</b><ul><li>Tarikh tidak lagi lari sehari (punca utama kiraan bulanan salah).</li><li>Laporan bulanan kira baki pada akhir bulan dipilih, dengan Baki Awal, Masuk, Keluar dan Baki Akhir.</li><li>Simpanan yang gagal kini dimaklumkan; baki tidak jadi kosong bila sambungan bermasalah.</li><li>Amaran sebelum keluarkan stok melebihi baki; pindahan baharu dipadam/dikemas kini berpasangan.</li><li>Paparan baharu: sidebar, kad ringkasan, carta. Log masuk kekal sama.</li></ul></div>
+<section class="l"><label class="t"><input type="checkbox" data-k="1"><span>1</span></label><div class="i"><h3>Sandarkan kod lama (2 minit)</h3><ol><li>Buka Google Sheet <b>Sistem e-Stok Negeri</b> → <b>Extensions → Apps Script</b>.</li><li>Buka <b>Code.gs</b> → pilih semua (<kbd>Ctrl</kbd>+<kbd>A</kbd>) → salin → tampal ke satu Google Doc baharu bernama <code>Sandaran e-Stok V2</code>.</li><li>Google Sites menyimpan sejarah versi sendiri, jadi halaman lama boleh dipulihkan bila-bila masa.</li></ol></div></section><section class="l"><label class="t"><input type="checkbox" data-k="2"><span>2</span></label><div class="i"><h3>Ganti kod Apps Script</h3><ol><li>Dalam editor Apps Script, buka <b>Code.gs</b> → pilih semua → padam.</li><li>Tekan <b>Salin kod</b> di bawah → tampal ke Code.gs → <b>Save</b> (ikon 💾).</li></ol><div class="fail"><div class="fh"><b>Code.gs (Apps Script)</b><span>150 baris</span><button class="salin" data-id="k-Code.gs">Salin kod</button></div><details><summary>Lihat kod</summary><pre id="k-Code.gs">/**
+ * Sistem e-Stok JHEAIPP — V2.1 (pembaikan ketepatan, antara muka V2 dikekalkan)
+ *
+ * Pembaikan berbanding V2:
+ *  1. Tarikh dihantar sebagai "yyyy-MM-dd" ikut waktu Malaysia (V2 hantar waktu UTC → tarikh lari sehari).
+ *  2. Ralat tidak lagi disembunyikan: jika Sheet gagal dibaca, sistem beritahu (V2 pulangkan senarai kosong → semua baki jadi 0).
+ *  3. Kemaskini yang tidak jumpa ID kini pulangkan mesej ralat (V2 tidak pulangkan apa-apa).
+ *  4. LockService: dua orang simpan serentak tidak lagi berlanggar / tersalah padam baris.
+ *  5. Pindahan pintar baharu dipautkan (ID ...-K / ...-M): edit atau padam satu, pasangannya ikut sama.
+ *  6. Kuantiti &amp; tarikh disemak di server. Nilai bermula = + - @ disimpan sebagai teks (elak formula).
+ *
+ * Format helaian TRANSAKSI (12 lajur) TIDAK berubah. Data lama dibaca seperti biasa.
+ */
+const SHEET_NAME = "TRANSAKSI";
+const TZ = "Asia/Kuala_Lumpur";
+const FOLDER_PDF_ID = "1QNIzaUx8kgbMTPlpej8CCBKnDO0OKeoz";
+const JENIS_MASUK = ["Terima Pembekal", "Pindahan Masuk", "Pelarasan (+)"];
+
+function doPost(e) {
+  let lock = null;
+  try {
+    const data = JSON.parse(e.postData.contents);
+
+    if (data.action === "upload_pdf") {
+      const folder = DriveApp.getFolderById(FOLDER_PDF_ID);
+      const nama = String(data.filename || "laporan.pdf").replace(/[\\/:*?"&lt;&gt;|]/g, "-");
+      folder.createFile(Utilities.newBlob(Utilities.base64Decode(data.fileData), "application/pdf", nama));
+      return json_({ status: "berjaya_upload" });
+    }
+
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(20000)) return json_({ status: "gagal", mesej: "Sistem sibuk. Sila cuba sebentar lagi." });
+
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+    const rows = sheet.getDataRange().getValues();
+    const cariBaris = id =&gt; { for (let i = 1; i &lt; rows.length; i++) if (String(rows[i][9]) === String(id)) return i + 1; return -1; };
+
+    if (data.action === "padam") {
+      const sasaran = [cariBaris(data.id)];
+      const pasangan = idPasangan_(data.id);
+      if (pasangan) sasaran.push(cariBaris(pasangan));
+      const sah = sasaran.filter(b =&gt; b &gt; 0).sort((a, b) =&gt; b - a); // padam dari bawah
+      if (!sah.length) return json_({ status: "gagal", mesej: "Rekod tidak dijumpai. Sila segar semula." });
+      sah.forEach(b =&gt; sheet.deleteRow(b));
+      return json_({ status: "berjaya_padam", bilangan: sah.length });
+    }
+
+    if (data.action === "kemaskini") {
+      const baris = cariBaris(data.id);
+      if (baris &lt; 0) return json_({ status: "gagal", mesej: "Rekod tidak dijumpai (mungkin telah dipadam). Sila segar semula." });
+      const lama = rows[baris - 1];
+      const t = sahkan_(data, String(lama[1])); // lokasi rekod dikekalkan
+      if (idPasangan_(data.id)) { t.jenis = String(lama[3]); t.arah = String(lama[4]); } // jenis pindahan tidak boleh ditukar
+      sheet.getRange(baris, 1, 1, 12).setValues([[
+        t.tarikh, t.lokasi, t.item, t.jenis, t.arah, t.kuantiti,
+        t.siriKursus, t.jumlahPeserta, t.rujukan, data.id, s_(data.direkodOleh), t.catatan
+      ]]);
+      const pasangan = idPasangan_(data.id);
+      const bp = pasangan ? cariBaris(pasangan) : -1;
+      if (bp &gt; 0) { // kemaskini rekod pasangan pindahan (lokasi &amp; jenis pasangan kekal)
+        const p = rows[bp - 1];
+        sheet.getRange(bp, 1, 1, 12).setValues([[
+          t.tarikh, p[1], t.item, p[3], p[4], t.kuantiti, p[6], p[7], t.rujukan, p[9], s_(data.direkodOleh), t.catatan
+        ]]);
+      }
+      return json_({ status: "berjaya_kemaskini" });
+    }
+
+    if (data.action === "pindahan_pintar") {
+      const t = sahkan_(Object.assign({}, data, { jenis: "Pindahan Keluar" }), data.lokasiPenghantar);
+      if (!data.lokasiPenerima || data.lokasiPenerima === t.lokasi) return json_({ status: "gagal", mesej: "Lokasi penerima tidak sah." });
+      const asas = String(data.id1 || Utilities.getUuid()).replace(/-(K|M)$/, "");
+      const r1 = [t.tarikh, t.lokasi, t.item, "Pindahan Keluar", "Keluar", t.kuantiti, "", "", t.rujukan, asas + "-K", s_(data.direkodOleh), t.catatan];
+      const r2 = [t.tarikh, s_(data.lokasiPenerima), t.item, "Pindahan Masuk", "Masuk", t.kuantiti, "", "", t.rujukan, asas + "-M", s_(data.direkodOleh), t.catatan];
+      sheet.getRange(sheet.getLastRow() + 1, 1, 2, 12).setValues([r1, r2]); // dua baris dalam satu operasi
+      return json_({ status: "berjaya_pindahan" });
+    }
+
+    // Tambah transaksi biasa
+    const t = sahkan_(data, data.lokasi);
+    sheet.appendRow([t.tarikh, t.lokasi, t.item, t.jenis, t.arah, t.kuantiti, t.siriKursus, t.jumlahPeserta, t.rujukan, s_(data.id), s_(data.direkodOleh), t.catatan]);
+    return json_({ status: "berjaya_tambah" });
+
+  } catch (error) {
+    return json_({ status: "gagal", mesej: String(error &amp;&amp; error.message ? error.message : error) });
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+function doGet() {
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+    const rows = sheet.getDataRange().getValues();
+    const data = rows.slice(1).filter(r =&gt; r[0] !== "" &amp;&amp; r[0] != null).map(r =&gt; ({
+      tarikh: tarikhISO_(r[0]),             // "yyyy-MM-dd" waktu Malaysia
+      lokasi: String(r[1]).trim(),
+      item: String(r[2]).trim(),
+      jenis: String(r[3]).trim(),
+      arah: String(r[4]).trim(),
+      kuantiti: Number(r[5]) || 0,
+      siriKursus: r[6],
+      jumlahPeserta: r[7],
+      rujukan: r[8],
+      id: String(r[9] || ""),
+      direkodOleh: r[10] || "",
+      catatan: r[11] || ""
+    }));
+    return json_(data); // kekal sebagai senarai (serasi dengan V2)
+  } catch (e) {
+    return json_({ status: "gagal", mesej: "Gagal membaca Google Sheet: " + e.message });
+  }
+}
+
+// ---------------- utiliti ----------------
+function sahkan_(d, lokasi) {
+  const tarikh = String(d.tarikh || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tarikh)) throw new Error("Tarikh tidak sah.");
+  const kuantiti = Number(d.kuantiti);
+  if (!Number.isInteger(kuantiti) || kuantiti &lt;= 0) throw new Error("Kuantiti mesti nombor bulat lebih daripada 0.");
+  if (!lokasi || lokasi === "SEMUA") throw new Error("Lokasi tidak sah.");
+  if (!d.item || !d.jenis) throw new Error("Item dan jenis transaksi diperlukan.");
+  const kursus = d.jenis === "Pengeluaran Kursus";
+  return {
+    tarikh: tarikh, // disimpan sebagai teks yyyy-MM-dd; Sheets menukarnya kepada tarikh seperti V2
+    lokasi: s_(lokasi), item: s_(d.item), jenis: s_(d.jenis),
+    arah: JENIS_MASUK.indexOf(d.jenis) &gt;= 0 ? "Masuk" : "Keluar",
+    kuantiti: kuantiti,
+    siriKursus: kursus ? s_(d.siriKursus) : "",
+    jumlahPeserta: kursus &amp;&amp; d.jumlahPeserta !== "" &amp;&amp; d.jumlahPeserta != null ? Number(d.jumlahPeserta) || "" : "",
+    rujukan: s_(d.rujukan), catatan: s_(d.catatan)
+  };
+}
+function idPasangan_(id) {
+  const m = String(id || "").match(/^(.*)-(K|M)$/);
+  return m ? m[1] + (m[2] === "K" ? "-M" : "-K") : null;
+}
+function tarikhISO_(v) {
+  if (Object.prototype.toString.call(v) === "[object Date]" &amp;&amp; !isNaN(v.getTime())) return Utilities.formatDate(v, TZ, "yyyy-MM-dd");
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[3]).slice(-2);
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2);
+  return s;
+}
+function s_(v) { const t = String(v == null ? "" : v).trim(); return /^[=+\-@]/.test(t) ? "'" + t : t; }
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function benarkanDrive() { DriveApp.getFiles(); }
+</pre></details></div></div></section><section class="l"><label class="t"><input type="checkbox" data-k="3"><span>3</span></label><div class="i"><h3>Kemas kini deployment (URL kekal sama)</h3><ol><li>Butang biru <b>Deploy → Manage deployments</b>.</li><li>Pilih deployment sedia ada → ikon pensel <b>✎ Edit</b>.</li><li>Version: <b>New version</b> → Description: <code>V2.1</code> → <b>Deploy</b>.</li><li>Jangan buat "New deployment". URL lama mesti kekal supaya Google Sites terus berfungsi.</li></ol><p class="nota">Semakan: buka URL <code>/exec</code> dalam pelayar. Anda akan nampak senarai data dengan tarikh seperti <code>"tarikh":"2026-12-01"</code> (bukan <code>2026-11-30T16:00:00.000Z</code>).</p></div></section><section class="l"><label class="t"><input type="checkbox" data-k="4"><span>4</span></label><div class="i"><h3>Ganti paparan dalam Google Sites</h3><ol><li>Buka <a href="https://sites.google.com" target="_blank" rel="noopener">sites.google.com</a> → buka Site e-Stok → halaman sistem.</li><li>Klik blok sistem yang sedia ada → ikon pensel <b>✎ (Edit embed)</b>.</li><li>Tab <b>Embed code</b> → klik dalam kotak kod → pilih semua (<kbd>Ctrl</kbd>+<kbd>A</kbd>) → padam.</li><li>Tekan <b>Salin kod</b> di bawah → tampal → <b>Next</b> → <b>Update</b> / <b>Insert</b>.</li><li>Tarik bucu blok supaya memenuhi lebar halaman dan cukup tinggi.</li><li>Butang <b>Publish</b> (atas kanan) → <b>Publish</b>.</li></ol><div class="fail"><div class="fh"><b>index.html (Embed code Google Sites)</b><span>941 baris</span><button class="salin" data-id="k-index.html">Salin kod</button></div><details><summary>Lihat kod</summary><pre id="k-index.html">&lt;!DOCTYPE html&gt;
+&lt;html lang="ms"&gt;
+&lt;head&gt;
+  &lt;base target="_top"&gt;
+  &lt;meta charset="UTF-8"&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1.0"&gt;
+  &lt;title&gt;Sistem e-Stok JHEAIPP V2.1&lt;/title&gt;
+  &lt;script src="https://cdn.tailwindcss.com/3.4.5"&gt;&lt;/script&gt;
+  &lt;script&gt;
+    tailwind.config = { theme: { extend: {
+      fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
+      colors: { brand: { 50: '#eef3ff', 100: '#dbe6ff', 600: '#1f4fd1', 700: '#1a42b0', 800: '#16388f', 900: '#173f7c' }, emas: { 100: '#f6efd9', 500: '#b8912f' } }
+    } } };
+  &lt;/script&gt;
+  &lt;link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet"&gt;
+  &lt;script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"&gt;&lt;/script&gt;
+  &lt;script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"&gt;&lt;/script&gt;
+  &lt;script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"&gt;&lt;/script&gt;
+  &lt;script&gt;window.react = window.React; /* lucide-react UMD mencari global "react" */&lt;/script&gt;
+  &lt;script src="https://unpkg.com/lucide-react@0.294.0/dist/umd/lucide-react.min.js"&gt;&lt;/script&gt;
+  &lt;script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"&gt;&lt;/script&gt;
+  &lt;style&gt;
+    body { font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    @media print { body { background: #fff !important; } .no-print { display: none !important; } #laporan-cetak { border: 0 !important; box-shadow: none !important; padding: 0 !important; } }
+    ::-webkit-scrollbar { width: 6px; height: 6px; } ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+  &lt;/style&gt;
+&lt;/head&gt;
+&lt;body class="bg-[#eef2f8]"&gt;
+  &lt;div id="root"&gt;&lt;div style="padding:48px;text-align:center;font-family:sans-serif;color:#475569"&gt;Memuatkan e-Stok JHEAIPP…&lt;/div&gt;&lt;/div&gt;
+
+  &lt;script type="text/babel" data-presets="react"&gt;
+    const { useState, useMemo, useEffect, useCallback } = React;
+    const {
+      Package, ArrowRightLeft, FileText, PlusCircle, MapPin, LayoutDashboard, Search, RefreshCw, Loader2, Ban,
+      AlertCircle, Download, ShieldCheck, History, AlertTriangle, TrendingUp, TrendingDown, Boxes, CheckCircle2,
+      Lock, Users, User, ExternalLink, Trash2, Pencil: Edit, Printer, UserPlus, Eye, Menu, Bell, X, ChevronRight, LogOut, LogIn, KeyRound, Copy, Building2
+    } = LucideReact;
+
+    // ===================== SAMBUNGAN SERVER (V2.1: Apps Script sedia ada) =====================
+    const API_URL = "https://script.google.com/macros/s/AKfycbz_byHPGQLLcaOciltsEwXCvboutRXC6KHXg6CGh0KAc2d3B1WVz5I2ZUYURUJE3qsm/exec";
+    const KATA_LALUAN = "BUUKI2026";
+    const LOKASI = ["UPK BUUKI (HQ)", "Daerah Seberang Perai Tengah", "Daerah Seberang Perai Selatan", "Daerah Barat Daya", "Daerah SPU (Butterworth)", "Daerah SPU (Kepala Batas)", "Daerah Timur Laut"];
+    // Nilai kedua = paras stok minimum (untuk amaran "Stok rendah"). Ubah di sini jika perlu.
+    const ITEM = [["Sijil", 100], ["Buku Gerbang Perkahwinan", 100], ["Beg", 50], ["Pen", 100], ["Buku Nota", 100], ["Gula-gula (Balang)", 5], ["Mineral (Karton)", 5], ["Kertas A4 (Kotak)", 2], ["Others", 0], ["Cabutan Sijil", 0]].map(([nama, stokMin]) =&gt; ({ nama, stokMin }));
+    const SENARAI_PENGGUNA = [
+      { nama: "En. Muhammad Imran bin Mohamed Radzi", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Ustazah Yasmin binti Hamdan", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Puan Nor Atika binti Shahrudin", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Ustazah Ros Amira binti Rusli", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Ustazah Nor Fazirah binti Abdul Rashid", peranan: "HQ", lokasi: "UPK BUUKI (HQ)" },
+      { nama: "Kerani Pusat - Daerah Seberang Perai Tengah", peranan: "DAERAH", lokasi: "Daerah Seberang Perai Tengah" },
+      { nama: "Kerani Pusat - Daerah Seberang Perai Selatan", peranan: "DAERAH", lokasi: "Daerah Seberang Perai Selatan" },
+      { nama: "Kerani Pusat - Daerah Barat Daya", peranan: "DAERAH", lokasi: "Daerah Barat Daya" },
+      { nama: "Kerani Pusat - Daerah SPU (Butterworth)", peranan: "DAERAH", lokasi: "Daerah SPU (Butterworth)" },
+      { nama: "Kerani Pusat - Daerah SPU (Kepala Batas)", peranan: "DAERAH", lokasi: "Daerah SPU (Kepala Batas)" },
+      { nama: "Kerani Pusat - Daerah Timur Laut", peranan: "DAERAH", lokasi: "Daerah Timur Laut" }
+    ];
+
+    let SESI = null; // { nama, peranan: 'HQ' | 'DAERAH', lokasi }
+    try { SESI = JSON.parse(sessionStorage.getItem('estok_v21_sesi') || 'null'); } catch (e) {}
+    function setSesi(s) { SESI = s; try { s ? sessionStorage.setItem('estok_v21_sesi', JSON.stringify(s)) : sessionStorage.removeItem('estok_v21_sesi'); } catch (e) {} }
+    function setToken() {} // serasi dengan komponen V3
+
+    const ralat = (kod, mesej) =&gt; Object.assign(new Error(mesej), { kod });
+    const janaID = () =&gt; Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    const pasanganDari = (id) =&gt; { const m = String(id || '').match(/^(.*)-(K|M)$/); return m ? m[1] + (m[2] === 'K' ? '-M' : '-K') : ''; };
+    const tarikhISO = (v) =&gt; {
+      const s = String(v || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;              // format V2.1
+      const d = new Date(s);                                    // format V2 lama (UTC) → tarikh tempatan
+      return isNaN(d.getTime()) ? s : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    async function bacaTransaksi() {
+      let data;
+      try { data = await (await fetch(API_URL, { cache: 'no-store' })).json(); }
+      catch (e) { throw ralat('RANGKAIAN', 'Tidak dapat menghubungi server. Semak sambungan internet.'); }
+      if (!Array.isArray(data)) throw ralat('SERVER', (data &amp;&amp; data.mesej) || 'Server memulangkan data yang tidak dijangka.');
+      const ids = new Set(data.map(t =&gt; String(t.id || '')));
+      return data.map((t, i) =&gt; {
+        let item = String(t.item || '').trim();
+        if (item === 'Mineral') item = 'Mineral (Karton)';
+        if (item === 'Kertas A4') item = 'Kertas A4 (Kotak)';
+        const jenis = String(t.jenis || '').trim();
+        const arah = t.arah === 'Masuk' || t.arah === 'Keluar' ? t.arah : (JENIS_MASUK.includes(jenis) ? 'Masuk' : 'Keluar');
+        const p = pasanganDari(t.id);
+        return {
+          id: String(t.id || ''), tarikh: tarikhISO(t.tarikh), lokasi: String(t.lokasi || '').trim(), item, jenis, arah,
+          kuantiti: Number(t.kuantiti) || 0, siriKursus: t.siriKursus || '', jumlahPeserta: t.jumlahPeserta ?? '',
+          rujukan: t.rujukan || '', direkodOleh: t.direkodOleh || '', catatan: t.catatan || '',
+          status: 'AKTIF', pasangan: p &amp;&amp; ids.has(p) ? p : '', diciptaPada: String(i).padStart(6, '0'), dikemaskiniOleh: ''
+        };
+      });
+    }
+
+    async function hantar(payload) {
+      let j;
+      try {
+        const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) });
+        j = await res.json();
+      } catch (e) { throw ralat('RANGKAIAN', 'Tidak dapat menghubungi server atau Apps Script belum dikemas kini ke V2.1. Rekod TIDAK disimpan.'); }
+      if (!j || String(j.status).startsWith('gagal')) throw ralat('SERVER', (j &amp;&amp; j.mesej) || 'Server menolak permintaan.');
+      return j;
+    }
+
+    // Semakan baki sebelum simpan (seperti V3): tolak jika keluar melebihi baki, kecuali disahkan "paksa"
+    async function semakBaki(semasa, perubahan, paksa) {
+      if (paksa) return;
+      const kunci = t =&gt; t.lokasi + '||' + t.item, nilai = t =&gt; (t.arah === 'Masuk' ? t.kuantiti : -t.kuantiti);
+      const masalah = [];
+      [...new Set(perubahan.tambah.map(kunci))].forEach(k =&gt; {
+        const sebelum = semasa.filter(t =&gt; kunci(t) === k).reduce((s, t) =&gt; s + nilai(t), 0);
+        const selepas = semasa.filter(t =&gt; kunci(t) === k &amp;&amp; !perubahan.buang.includes(t.id)).concat(perubahan.tambah.filter(t =&gt; kunci(t) === k)).reduce((s, t) =&gt; s + nilai(t), 0);
+        if (selepas &lt; 0 &amp;&amp; selepas &lt; sebelum) { const [l, i] = k.split('||'); masalah.push(`${i} di ${l}: baki ${sebelum} → ${selepas}`); }
+      });
+      if (masalah.length) throw ralat('BAKI_TIDAK_CUKUP', 'Baki tidak mencukupi. ' + masalah.join('; ') + '.');
+    }
+
+    function api(action, payload = {}) {
+      return (async () =&gt; {
+        if (action === 'logout_pad') { setSesi(null); return {}; }
+        if (!SESI) throw ralat('SESI_TAMAT', '');
+        const hq = SESI.peranan === 'HQ';
+        const lokasiSaya = hq ? LOKASI : [SESI.lokasi];
+        const selesai = async (mesej) =&gt; ({ transaksi: await bacaTransaksi(), dibacaPada: masaKini(), mesej });
+        const medan = (p) =&gt; ({ tarikh: p.tarikh, item: p.item, jenis: p.jenis, kuantiti: Number(p.kuantiti), siriKursus: p.siriKursus || '', jumlahPeserta: p.jumlahPeserta ?? '', rujukan: p.rujukan || '', catatan: p.catatan || '', direkodOleh: SESI.nama });
+        switch (action) {
+          case 'bootstrap':
+            return {
+              pengguna: { nama: SESI.nama, emel: '', jawatan: '', peranan: hq ? 'ADMIN_UPK' : 'KERANI_PAD', labelPeranan: hq ? 'Pegawai UPK' : 'Kerani Daerah', lokasi: SESI.lokasi, jenisAkaun: 'PAD' },
+              kebenaran: { lihatSemua: hq, lokasiDilihat: lokasiSaya, lokasiDitulis: lokasiSaya, urusPengguna: false, audit: false, paksaBaki: true },
+              tetapan: { items: ITEM, lokasi: LOKASI.map(n =&gt; ({ nama: n })), konfig: {} },
+              versi: '2.1', hariIni: hariIniLokal()
+            };
+          case 'transaksi':
+            return { transaksi: await bacaTransaksi(), dibacaPada: masaKini() };
+          case 'tambah': {
+            if (!lokasiSaya.includes(payload.lokasi)) throw ralat('DILARANG', 'Anda hanya boleh merekod untuk ' + SESI.lokasi + '.');
+            const semasa = await bacaTransaksi();
+            const t = { ...medan(payload), lokasi: payload.lokasi, arah: JENIS_MASUK.includes(payload.jenis) ? 'Masuk' : 'Keluar' };
+            await semakBaki(semasa, { tambah: [t], buang: [] }, payload.paksa);
+            await hantar({ action: 'tambah', id: janaID(), ...t });
+            return selesai('Transaksi disimpan.');
+          }
+          case 'pindahan': {
+            if (!lokasiSaya.includes(payload.lokasi)) throw ralat('DILARANG', 'Anda hanya boleh membuat pindahan dari ' + SESI.lokasi + '.');
+            const semasa = await bacaTransaksi();
+            const t = { ...medan(payload), jenis: 'Pindahan Keluar', lokasi: payload.lokasi, arah: 'Keluar' };
+            await semakBaki(semasa, { tambah: [t], buang: [] }, payload.paksa);
+            await hantar({ action: 'pindahan_pintar', id1: janaID(), lokasiPenghantar: payload.lokasi, lokasiPenerima: payload.lokasiPenerima, ...medan(payload) });
+            return selesai(`Pindahan ${payload.item} (${payload.kuantiti}) ke ${payload.lokasiPenerima} direkod.`);
+          }
+          case 'kemaskini': {
+            const semasa = await bacaTransaksi();
+            const asal = semasa.find(t =&gt; t.id === payload.id);
+            if (!asal) throw ralat('TIADA', 'Rekod tidak dijumpai (mungkin telah dipadam). Sila segar semula.');
+            if (!lokasiSaya.includes(asal.lokasi)) throw ralat('DILARANG', 'Anda tiada kebenaran mengubah rekod lokasi lain.');
+            const jenis = asal.pasangan ? asal.jenis : payload.jenis;
+            const baru = { ...asal, ...medan(payload), jenis, arah: JENIS_MASUK.includes(jenis) ? 'Masuk' : 'Keluar' };
+            const ubah = [baru];
+            if (asal.pasangan) { const p = semasa.find(t =&gt; t.id === asal.pasangan); if (p) ubah.push({ ...p, tarikh: baru.tarikh, item: baru.item, kuantiti: baru.kuantiti }); }
+            await semakBaki(semasa, { tambah: ubah, buang: ubah.map(t =&gt; t.id) }, payload.paksa);
+            await hantar({ action: 'kemaskini', id: asal.id, lokasi: asal.lokasi, ...medan(payload), jenis });
+            return selesai('Rekod dikemas kini.');
+          }
+          case 'batal': { // V2.1: padam rekod (dan pasangan pindahan)
+            const semasa = await bacaTransaksi();
+            const asal = semasa.find(t =&gt; t.id === payload.id);
+            if (!asal) throw ralat('TIADA', 'Rekod tidak dijumpai. Sila segar semula.');
+            if (!lokasiSaya.includes(asal.lokasi)) throw ralat('DILARANG', 'Anda tiada kebenaran memadam rekod lokasi lain.');
+            const buang = [asal.id].concat(asal.pasangan ? [asal.pasangan] : []);
+            await semakBaki(semasa, { tambah: semasa.filter(t =&gt; buang.includes(t.id)).map(t =&gt; ({ ...t, kuantiti: 0 })), buang }, payload.paksa);
+            await hantar({ action: 'padam', id: asal.id });
+            return selesai(buang.length &gt; 1 ? 'Kedua-dua rekod pindahan dipadam.' : 'Rekod dipadam.');
+          }
+          case 'upload_pdf':
+            await hantar({ action: 'upload_pdf', lokasi: payload.lokasi, filename: (payload.lokasi === 'SEMUA' ? 'KESELURUHAN' : payload.lokasi) + ' - Laporan Stok (' + payload.bulan + ').pdf', fileData: payload.data });
+            return { url: null, namaFail: 'Laporan ' + payload.bulan };
+          default:
+            throw ralat('TINDAKAN_TIDAK_SAH', 'Fungsi ini tiada dalam V2.1.');
+        }
+      })();
+    }
+    const masaKini = () =&gt; { const d = new Date(); return `${hariIniLokal()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`; };
+
+    // ===================== UTILITI =====================
+    const JENIS_TRANSAKSI = ['Terima Pembekal', 'Pindahan Masuk', 'Pindahan Keluar', 'Pengeluaran Kursus', 'Pelarasan (+)', 'Pelarasan (-)', 'Cabutan Sijil'];
+    const JENIS_MASUK = ['Terima Pembekal', 'Pindahan Masuk', 'Pelarasan (+)'];
+    const BULAN = ['JANUARI', 'FEBRUARI', 'MAC', 'APRIL', 'MEI', 'JUN', 'JULAI', 'OGOS', 'SEPTEMBER', 'OKTOBER', 'NOVEMBER', 'DISEMBER'];
+    const hariIniLokal = () =&gt; { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    const fmtTarikh = (iso) =&gt; { if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || ''; const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
+    const fmtMasa = (s) =&gt; s ? `${fmtTarikh(s.slice(0, 10))} ${s.slice(11, 16)}` : '';
+    const fmtBulan = (ym) =&gt; { if (!ym) return ''; const [y, m] = ym.split('-'); return `${BULAN[parseInt(m, 10) - 1]} ${y}`; };
+    const fmtNo = (n) =&gt; Number(n || 0).toLocaleString('ms-MY');
+    const isMasuk = (t) =&gt; t.arah === 'Masuk';
+    const aktif = (t) =&gt; t.status === 'AKTIF';
+
+    function kiraRingkasan(senarai, items, { dari = null, hingga = null, abaiPindahanDalaman = false } = {}) {
+      const r = {};
+      items.forEach(i =&gt; { r[i.nama] = { awal: 0, masuk: 0, keluar: 0, akhir: 0 }; });
+      senarai.forEach(t =&gt; {
+        const x = r[t.item]; if (!x || !aktif(t)) return;
+        if (hingga &amp;&amp; t.tarikh &gt; hingga) return;
+        const q = Number(t.kuantiti) || 0, tanda = isMasuk(t) ? q : -q;
+        if (dari &amp;&amp; t.tarikh &lt; dari) { x.awal += tanda; x.akhir += tanda; return; }
+        x.akhir += tanda;
+        if (abaiPindahanDalaman &amp;&amp; t.pasangan) return;
+        if (tanda &gt; 0) x.masuk += q; else x.keluar += q;
+      });
+      return r;
+    }
+    const statusStok = (baki, min) =&gt; {
+      if (baki &lt; 0) return { label: 'Negatif', cls: 'bg-red-100 text-red-800 ring-red-200' };
+      if (baki === 0 &amp;&amp; !min) return { label: 'Tiada stok', cls: 'bg-slate-100 text-slate-600 ring-slate-200' };
+      if (baki === 0) return { label: 'Habis', cls: 'bg-red-50 text-red-700 ring-red-200' };
+      if (min &gt; 0 &amp;&amp; baki &lt;= min) return { label: 'Rendah', cls: 'bg-amber-50 text-amber-800 ring-amber-200' };
+      return { label: 'Mencukupi', cls: 'bg-emerald-50 text-emerald-800 ring-emerald-200' };
+    };
+
+    // ===================== KOMPONEN ASAS =====================
+    const inputCls = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600 disabled:bg-slate-50 disabled:text-slate-500';
+    const Lencana = ({ children, cls }) =&gt; &lt;span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold ring-1 ring-inset whitespace-nowrap ${cls}`}&gt;{children}&lt;/span&gt;;
+    const Kad = ({ title, children, actions, className = '' }) =&gt; (
+      &lt;section className={`bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 ${className}`}&gt;
+        {(title || actions) &amp;&amp; &lt;div className="flex items-center justify-between gap-3 px-4 md:px-5 py-3.5 border-b border-slate-100"&gt;&lt;h2 className="text-[15px] font-semibold text-slate-800"&gt;{title}&lt;/h2&gt;&lt;div className="flex items-center gap-2"&gt;{actions}&lt;/div&gt;&lt;/div&gt;}
+        {children}
+      &lt;/section&gt;
+    );
+    const Medan = ({ label, children, span = 2, nota }) =&gt; (
+      &lt;div className={span === 2 ? 'col-span-2' : ''}&gt;&lt;label className="block text-xs font-semibold text-slate-600 mb-1"&gt;{label}&lt;/label&gt;{children}{nota &amp;&amp; &lt;p className="text-[11px] text-slate-500 mt-1"&gt;{nota}&lt;/p&gt;}&lt;/div&gt;
+    );
+    const Butang = ({ children, varian = 'utama', className = '', ...p }) =&gt; {
+      const v = { utama: 'bg-brand-700 hover:bg-brand-800 text-white', biru: 'bg-blue-600 hover:bg-blue-700 text-white', garis: 'ring-1 ring-slate-300 hover:bg-slate-50 text-slate-800', lembut: 'bg-slate-100 hover:bg-slate-200 text-slate-800', bahaya: 'bg-red-600 hover:bg-red-700 text-white' }[varian];
+      return &lt;button {...p} className={`py-2 px-3.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-60 ${v} ${className}`}&gt;{children}&lt;/button&gt;;
+    };
+
+    function Dialog({ tajuk, mesej, onYa, bahaya, input, labelYa, onTutup }) {
+      const [nilai, setNilai] = useState('');
+      const [proses, setProses] = useState(false);
+      const sah = !input || nilai.trim().length &gt;= (input.min || 1);
+      const ya = async () =&gt; { setProses(true); try { await onYa(nilai.trim()); } finally { setProses(false); } };
+      return (
+        &lt;div className="fixed inset-0 bg-slate-900/50 z-[100] flex items-center justify-center p-4 no-print" onClick={proses ? undefined : onTutup}&gt;
+          &lt;div className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full" onClick={e =&gt; e.stopPropagation()}&gt;
+            &lt;div className="flex items-center gap-2.5 mb-3"&gt;&lt;AlertCircle className={`w-5 h-5 ${bahaya ? 'text-red-600' : onYa ? 'text-amber-500' : 'text-brand-600'}`} /&gt;&lt;h3 className="text-base font-bold text-slate-900"&gt;{tajuk}&lt;/h3&gt;&lt;/div&gt;
+            &lt;p className="text-sm text-slate-600 mb-4 leading-relaxed whitespace-pre-line"&gt;{mesej}&lt;/p&gt;
+            {input &amp;&amp; &lt;div className="mb-4"&gt;&lt;label className="block text-xs font-semibold text-slate-600 mb-1"&gt;{input.label}&lt;/label&gt;&lt;textarea rows="3" autoFocus className={`${inputCls} resize-none`} placeholder={input.placeholder} value={nilai} onChange={e =&gt; setNilai(e.target.value)} /&gt;{input.min &amp;&amp; &lt;p className="text-[11px] text-slate-500 mt-1"&gt;Sekurang-kurangnya {input.min} aksara.&lt;/p&gt;}&lt;/div&gt;}
+            &lt;div className="flex justify-end gap-2"&gt;
+              &lt;Butang varian="lembut" onClick={onTutup} disabled={proses}&gt;{onYa ? 'Batal' : 'Tutup'}&lt;/Butang&gt;
+              {onYa &amp;&amp; &lt;Butang varian={bahaya ? 'bahaya' : 'utama'} onClick={ya} disabled={!sah || proses}&gt;{proses &amp;&amp; &lt;Loader2 className="w-4 h-4 animate-spin" /&gt;}{labelYa || 'Ya, teruskan'}&lt;/Butang&gt;}
+            &lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    // ===================== APP =====================
+    function App() {
+      const [boot, setBoot] = useState(null);
+      const [ralatBoot, setRalatBoot] = useState(null);
+      const [transaksi, setTransaksi] = useState([]);
+      const [dibacaPada, setDibacaPada] = useState('');
+      const [memuat, setMemuat] = useState(false);
+      const [tab, setTab] = useState('dashboard');
+      const [lokasiPilihan, setLokasiPilihan] = useState('SEMUA');
+      const [dialog, setDialog] = useState(null);
+      const [toast, setToast] = useState(null);
+      const [menuBuka, setMenuBuka] = useState(false);
+      const [cariGlobal, setCariGlobal] = useState('');
+      const [cariHantar, setCariHantar] = useState({ q: '', n: 0 });
+
+      const paparToast = (mesej, jenis = 'ok') =&gt; { setToast({ mesej, jenis }); setTimeout(() =&gt; setToast(null), 4000); };
+      const paparMesej = (mesej, tajuk = 'Makluman') =&gt; setDialog({ tajuk, mesej });
+      const terimaData = (d) =&gt; { if (d &amp;&amp; d.transaksi) { setTransaksi(d.transaksi.slice().sort((a, b) =&gt; (b.tarikh + b.diciptaPada).localeCompare(a.tarikh + a.diciptaPada))); setDibacaPada(d.dibacaPada); } if (d &amp;&amp; d.mesej) paparToast(d.mesej); };
+
+      const muatData = useCallback(async () =&gt; {
+        setMemuat(true);
+        try { terimaData(await api('transaksi')); }
+        catch (e) { paparMesej(e.message, 'Gagal memuat data'); }
+        finally { setMemuat(false); }
+      }, []);
+
+      const [perluLogin, setPerluLogin] = useState(null); // { mesej } → papar skrin log masuk PAD
+      const mulakan = useCallback(() =&gt; {
+        setRalatBoot(null);
+        api('bootstrap').then(b =&gt; {
+          setPerluLogin(null); setBoot(b); setTab('dashboard');
+          setLokasiPilihan(b.kebenaran.lihatSemua ? 'SEMUA' : b.pengguna.lokasi);
+          muatData();
+        }).catch(e =&gt; {
+          if (['TIADA_EMEL', 'TIADA_AKSES', 'DOMAIN_DITOLAK', 'SESI_TAMAT'].includes(e.kod)) { setToken(null); setPerluLogin({ mesej: e.kod === 'SESI_TAMAT' ? e.message : '' }); }
+          else setRalatBoot(e);
+        });
+      }, []);
+      useEffect(() =&gt; { mulakan(); }, []);
+      useEffect(() =&gt; {
+        const h = (ev) =&gt; { setToken(null); setBoot(null); setTransaksi([]); setDialog(null); setPerluLogin({ mesej: ev.detail || 'Sesi anda telah tamat. Sila log masuk semula.' }); };
+        window.addEventListener('estok-sesi-tamat', h); return () =&gt; window.removeEventListener('estok-sesi-tamat', h);
+      }, []);
+      const logKeluar = () =&gt; setDialog({ tajuk: 'Log keluar', mesej: 'Log keluar daripada e-Stok?', labelYa: 'Log keluar', onYa: async () =&gt; {
+        try { await api('logout_pad'); } catch (e) {}
+        setToken(null); setBoot(null); setTransaksi([]); setDialog(null); setPerluLogin({ mesej: '' });
+      } });
+
+      const dataLokasi = useMemo(() =&gt; lokasiPilihan === 'SEMUA' ? transaksi : transaksi.filter(t =&gt; t.lokasi === lokasiPilihan), [transaksi, lokasiPilihan]);
+      const amaran = useMemo(() =&gt; boot ? kiraAmaran(transaksi, boot.tetapan.items, lokasiPilihan === 'SEMUA' ? boot.kebenaran.lokasiDilihat : [lokasiPilihan]) : [], [transaksi, boot, lokasiPilihan]);
+
+      if (perluLogin) return &lt;SkrinLoginPad mesejAwal={perluLogin.mesej} onBerjaya={() =&gt; { setPerluLogin(null); mulakan(); }} /&gt;;
+      if (ralatBoot) return &lt;SkrinTiadaAkses ralat={ralatBoot} /&gt;;
+      if (!boot) return &lt;div className="min-h-screen flex items-center justify-center text-slate-500 text-sm gap-2 bg-[#eef2f8]"&gt;&lt;Loader2 className="w-5 h-5 animate-spin" /&gt; Mengesahkan akaun…&lt;/div&gt;;
+
+      const { pengguna, kebenaran, tetapan } = boot;
+      const menu = [
+        { id: 'dashboard', label: 'Papan Pemuka', Icon: LayoutDashboard },
+        { id: 'transaksi', label: 'Transaksi', Icon: ArrowRightLeft },
+        { id: 'laporan', label: 'Laporan Bulanan', Icon: FileText },
+        ...(kebenaran.urusPengguna ? [{ id: 'pengguna', label: 'Pengguna', Icon: Users }] : []),
+        ...(kebenaran.audit ? [{ id: 'audit', label: 'Jejak Audit', Icon: History }] : [])
+      ];
+      const pilihTab = (id) =&gt; { setTab(id); setMenuBuka(false); window.scrollTo(0, 0); };
+      const hantarCari = (e) =&gt; { e.preventDefault(); setCariHantar(c =&gt; ({ q: cariGlobal, n: c.n + 1 })); pilihTab('transaksi'); };
+      const hariIni = boot.hariIni || hariIniLokal();
+      const k = { pengguna, kebenaran, tetapan, hariIni, transaksi, dataLokasi, lokasiPilihan, amaran, muatData, terimaData, paparMesej, paparToast, setDialog, pilihTab, cariHantar };
+      const panggilan = pengguna.nama.replace(/\s*\([^)]*\)\s*$/, '').replace(/^(En\.|Encik|Puan|Pn\.|Cik|Ustaz|Ustazah|Dr\.|Tuan)\s+/i, '').split(/\s+(bin|binti|bt|b\.)\s+/i)[0];
+      const inisial = panggilan.split(/\s+/).slice(0, 2).map(s =&gt; s[0]).join('').toUpperCase();
+      const tajukTab = menu.find(m =&gt; m.id === tab)?.label;
+
+      const Sidebar = () =&gt; (
+        &lt;div className="flex flex-col h-full"&gt;
+          &lt;div className="px-5 pt-6 pb-5 flex items-center gap-3"&gt;
+            &lt;div className="w-10 h-10 rounded-xl bg-white/15 ring-1 ring-white/25 flex items-center justify-center"&gt;&lt;Package className="w-5 h-5 text-white" /&gt;&lt;/div&gt;
+            &lt;div className="leading-tight"&gt;&lt;div className="text-base font-bold text-white"&gt;e-Stok JHEAIPP&lt;/div&gt;&lt;div className="text-[11px] text-blue-100/80"&gt;Unit Pembangunan Keluarga&lt;/div&gt;&lt;/div&gt;
+          &lt;/div&gt;
+          &lt;div className="px-5 pb-2 text-[10px] font-semibold uppercase tracking-widest text-blue-100/60"&gt;Menu&lt;/div&gt;
+          &lt;nav className="px-3 space-y-1 flex-1"&gt;
+            {menu.map(({ id, label, Icon }) =&gt; (
+              &lt;button key={id} onClick={() =&gt; pilihTab(id)} className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${tab === id ? 'bg-white text-brand-700 shadow-sm' : 'text-blue-50 hover:bg-white/10'}`}&gt;
+                &lt;Icon className="w-[18px] h-[18px]" /&gt;{label}
+                {id === 'dashboard' &amp;&amp; amaran.length &gt; 0 &amp;&amp; &lt;span className={`ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full ${tab === id ? 'bg-red-50 text-red-600' : 'bg-red-500 text-white'}`}&gt;{amaran.length}&lt;/span&gt;}
+              &lt;/button&gt;
+            ))}
+          &lt;/nav&gt;
+          &lt;div className="m-3 p-3 rounded-xl bg-white/10 ring-1 ring-white/15 text-[11px] text-blue-50"&gt;
+            &lt;div className="flex items-center gap-1.5 font-semibold text-white"&gt;{pengguna.peranan === 'ADMIN_UPK' &amp;&amp; &lt;ShieldCheck className="w-3.5 h-3.5" /&gt;}{pengguna.labelPeranan}&lt;/div&gt;
+            &lt;div className="mt-0.5 text-blue-100/80 truncate"&gt;{pengguna.lokasi}&lt;/div&gt;
+            &lt;div className="mt-2 text-blue-100/60"&gt;Versi {boot.versi}&lt;/div&gt;
+            {pengguna.jenisAkaun === 'PAD' &amp;&amp; &lt;button onClick={logKeluar} className="mt-3 w-full flex items-center justify-center gap-2 rounded-lg bg-white/15 hover:bg-white/25 py-2 text-xs font-semibold text-white"&gt;&lt;LogOut className="w-3.5 h-3.5" /&gt;Log keluar&lt;/button&gt;}
+          &lt;/div&gt;
+        &lt;/div&gt;
+      );
+
+      return (
+        &lt;div className="min-h-screen bg-[#eef2f8] text-slate-800"&gt;
+          &lt;aside className="no-print hidden lg:block fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#1f5fb0] to-[#173f7c] z-40"&gt;&lt;Sidebar /&gt;&lt;/aside&gt;
+          {menuBuka &amp;&amp; (
+            &lt;div className="no-print lg:hidden fixed inset-0 z-50"&gt;
+              &lt;div className="absolute inset-0 bg-slate-900/40" onClick={() =&gt; setMenuBuka(false)} /&gt;
+              &lt;aside className="absolute inset-y-0 left-0 w-72 bg-gradient-to-b from-[#1f5fb0] to-[#173f7c] shadow-xl"&gt;&lt;button onClick={() =&gt; setMenuBuka(false)} className="absolute top-4 right-3 p-1.5 text-white/80"&gt;&lt;X className="w-5 h-5" /&gt;&lt;/button&gt;&lt;Sidebar /&gt;&lt;/aside&gt;
+            &lt;/div&gt;
+          )}
+
+          &lt;div className="lg:ml-64"&gt;
+            &lt;header className="no-print sticky top-0 z-30 px-3 md:px-5 pt-3 md:pt-4 pb-2 bg-[#eef2f8]"&gt;
+              &lt;div className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 px-3 md:px-3 md:px-4 py-2.5 flex items-center gap-2 md:gap-3"&gt;
+                &lt;button onClick={() =&gt; setMenuBuka(true)} className="lg:hidden p-2 -ml-1 rounded-lg text-slate-600 hover:bg-slate-100" aria-label="Menu"&gt;&lt;Menu className="w-5 h-5" /&gt;&lt;/button&gt;
+                &lt;form onSubmit={hantarCari} className="relative flex-1 max-w-md"&gt;
+                  &lt;Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /&gt;
+                  &lt;input value={cariGlobal} onChange={e =&gt; setCariGlobal(e.target.value)} placeholder="Cari transaksi, ID, rujukan…" className="w-full rounded-full bg-slate-50 ring-1 ring-slate-200 pl-10 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-600/40" /&gt;
+                &lt;/form&gt;
+                &lt;div className="hidden md:flex items-center rounded-full bg-slate-50 ring-1 ring-slate-200 pl-3 pr-1.5 py-1"&gt;
+                  &lt;MapPin className="h-4 w-4 mr-1.5 text-brand-600 flex-shrink-0" /&gt;
+                  &lt;select className="bg-transparent text-sm font-medium text-slate-700 focus:outline-none max-w-[220px] py-1 disabled:opacity-100" value={lokasiPilihan} onChange={e =&gt; setLokasiPilihan(e.target.value)} disabled={!kebenaran.lihatSemua}&gt;
+                    {kebenaran.lihatSemua &amp;&amp; &lt;option value="SEMUA"&gt;Semua Lokasi&lt;/option&gt;}
+                    {kebenaran.lokasiDilihat.map(l =&gt; &lt;option key={l} value={l}&gt;{l}&lt;/option&gt;)}
+                  &lt;/select&gt;
+                &lt;/div&gt;
+                &lt;button onClick={muatData} disabled={memuat} title={dibacaPada ? `Data setakat ${dibacaPada.slice(11, 16)}` : 'Segar semula'} className="p-2 rounded-full text-slate-500 hover:bg-slate-100"&gt;&lt;RefreshCw className={`w-[18px] h-[18px] ${memuat ? 'animate-spin text-brand-600' : ''}`} /&gt;&lt;/button&gt;
+                &lt;button onClick={() =&gt; pilihTab('dashboard')} title={`${amaran.length} amaran stok`} className="relative p-2 rounded-full text-slate-500 hover:bg-slate-100"&gt;&lt;Bell className="w-[18px] h-[18px]" /&gt;{amaran.length &gt; 0 &amp;&amp; &lt;span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white" /&gt;}&lt;/button&gt;
+                {pengguna.jenisAkaun === 'PAD' &amp;&amp; &lt;button onClick={logKeluar} title="Log keluar" className="p-2 rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600"&gt;&lt;LogOut className="w-[18px] h-[18px]" /&gt;&lt;/button&gt;}
+                &lt;div className="flex items-center gap-2.5 pl-1 md:pl-2 md:border-l md:border-slate-200"&gt;
+                  &lt;div className="w-9 h-9 rounded-full bg-brand-600 text-white text-xs font-bold flex items-center justify-center flex-shrink-0"&gt;{inisial}&lt;/div&gt;
+                  &lt;div className="hidden sm:block leading-tight min-w-0"&gt;&lt;div className="text-sm font-semibold text-slate-800 truncate max-w-[190px]"&gt;Hai, {panggilan}&lt;/div&gt;&lt;div className="text-[11px] text-slate-500"&gt;{fmtTarikh(hariIni)}&lt;/div&gt;&lt;/div&gt;
+                &lt;/div&gt;
+              &lt;/div&gt;
+              {kebenaran.lihatSemua &amp;&amp; (
+                &lt;div className="md:hidden mt-2 flex items-center rounded-xl bg-white ring-1 ring-slate-200 px-3 py-1.5"&gt;
+                  &lt;MapPin className="h-4 w-4 mr-1.5 text-brand-600" /&gt;
+                  &lt;select className="bg-transparent text-sm font-medium text-slate-700 focus:outline-none w-full py-0.5" value={lokasiPilihan} onChange={e =&gt; setLokasiPilihan(e.target.value)}&gt;
+                    &lt;option value="SEMUA"&gt;Semua Lokasi&lt;/option&gt;{kebenaran.lokasiDilihat.map(l =&gt; &lt;option key={l} value={l}&gt;{l}&lt;/option&gt;)}
+                  &lt;/select&gt;
+                &lt;/div&gt;
+              )}
+            &lt;/header&gt;
+
+            &lt;main className="px-3 md:px-5 pb-10 pt-2"&gt;
+              {tab !== 'dashboard' &amp;&amp; &lt;h1 className="no-print text-lg font-bold text-slate-900 mb-3 px-1"&gt;{tajukTab}&lt;/h1&gt;}
+              {tab === 'dashboard' &amp;&amp; &lt;PapanPemuka {...k} /&gt;}
+              {tab === 'transaksi' &amp;&amp; &lt;Transaksi {...k} /&gt;}
+              {tab === 'laporan' &amp;&amp; &lt;Laporan {...k} /&gt;}
+              &lt;p className="text-center text-[11px] text-slate-400 mt-8 no-print"&gt;e-Stok JHEAIPP V{boot.versi} · Data terus daripada Google Sheet&lt;/p&gt;
+            &lt;/main&gt;
+          &lt;/div&gt;
+
+          {dialog &amp;&amp; &lt;Dialog {...dialog} onTutup={() =&gt; setDialog(null)} /&gt;}
+          {toast &amp;&amp; &lt;div className={`fixed bottom-5 right-5 left-5 sm:left-auto z-[110] flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-sm font-medium no-print ${toast.jenis === 'ok' ? 'bg-slate-900 text-white' : 'bg-red-600 text-white'}`}&gt;{toast.jenis === 'ok' ? &lt;CheckCircle2 className="w-4 h-4 flex-shrink-0 text-emerald-400" /&gt; : &lt;AlertCircle className="w-4 h-4 flex-shrink-0" /&gt;}{toast.mesej}&lt;/div&gt;}
+        &lt;/div&gt;
+      );
+    }
+
+    function SkrinTiadaAkses({ ralat }) {
+      return (
+        &lt;div className="min-h-screen flex items-center justify-center p-6 bg-[#eef2f8]"&gt;
+          &lt;div className="max-w-md w-full bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-8 text-center"&gt;
+            &lt;div className="mx-auto w-14 h-14 rounded-2xl bg-brand-50 flex items-center justify-center mb-4"&gt;&lt;Lock className="w-7 h-7 text-brand-600" /&gt;&lt;/div&gt;
+            &lt;div className="text-xs font-semibold uppercase tracking-wider text-brand-600 mb-1"&gt;e-Stok JHEAIPP&lt;/div&gt;
+            &lt;h1 className="text-lg font-bold text-slate-900 mb-2"&gt;Akses tidak dibenarkan&lt;/h1&gt;
+            &lt;p className="text-sm text-slate-600 leading-relaxed"&gt;{ralat.message}&lt;/p&gt;
+            &lt;p className="text-[11px] text-slate-400 mt-6"&gt;Kod: {ralat.kod || 'RALAT'}&lt;/p&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    // ===================== CARTA =====================
+    const WARNA = { masuk: '#1f4fd1', keluar: '#5b8def' };
+    const WARNA_KATEGORI = ['#1f4fd1', '#12a07a', '#f07b22', '#8b5cf6', '#e0457b'];
+    const WARNA_LAIN = '#cbd5e1';
+    const BULAN_PENDEK = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ogo', 'Sep', 'Okt', 'Nov', 'Dis'];
+    const niceMax = (v) =&gt; { if (v &lt;= 0) return 10; const p = Math.pow(10, Math.floor(Math.log10(v))); const n = v / p; return (n &lt;= 1 ? 1 : n &lt;= 2 ? 2 : n &lt;= 5 ? 5 : 10) * p; };
+    const fmtRingkas = (n) =&gt; n &gt;= 1000 ? (n / 1000).toLocaleString('ms-MY', { maximumFractionDigits: 1 }) + 'k' : String(n);
+    const barAtasBulat = (x, y, w, h, r = 4) =&gt; { if (h &lt;= 0) return ''; const rr = Math.min(r, h, w / 2); return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`; };
+
+    function CartaBar({ data }) {
+      const [hover, setHover] = useState(null);
+      const [jadual, setJadual] = useState(false);
+      const ref = React.useRef(null);
+      const [lebar, setLebar] = useState(640);
+      useEffect(() =&gt; {
+        if (!ref.current || !window.ResizeObserver) return;
+        const ro = new ResizeObserver(([e]) =&gt; setLebar(Math.max(280, Math.round(e.contentRect.width))));
+        ro.observe(ref.current); return () =&gt; ro.disconnect();
+      }, [jadual]);
+      const W = lebar, H = Math.max(200, Math.min(280, Math.round(lebar * 0.42))), pl = 44, pr = 8, pt = 12, pb = 28;
+      const max = niceMax(Math.max(...data.map(d =&gt; Math.max(d.masuk, d.keluar)), 0));
+      const iw = W - pl - pr, ih = H - pt - pb, gw = iw / data.length, bw = Math.min(26, gw * 0.3);
+      const y = v =&gt; pt + ih - (v / max) * ih;
+      return (
+        &lt;div&gt;
+          &lt;div className="flex items-center justify-between gap-3 mb-2"&gt;
+            &lt;div className="flex items-center gap-4 text-xs text-slate-600"&gt;
+              &lt;span className="flex items-center gap-1.5"&gt;&lt;span className="w-2.5 h-2.5 rounded-full" style={{ background: WARNA.masuk }} /&gt;Masuk&lt;/span&gt;
+              &lt;span className="flex items-center gap-1.5"&gt;&lt;span className="w-2.5 h-2.5 rounded-full" style={{ background: WARNA.keluar }} /&gt;Keluar&lt;/span&gt;
+            &lt;/div&gt;
+            &lt;button onClick={() =&gt; setJadual(j =&gt; !j)} className="text-[11px] font-medium text-slate-500 hover:text-brand-700 px-2 py-1 rounded-md ring-1 ring-slate-200"&gt;{jadual ? 'Papar carta' : 'Papar jadual'}&lt;/button&gt;
+          &lt;/div&gt;
+          {jadual ? (
+            &lt;table className="w-full text-sm"&gt;&lt;thead className="text-xs text-slate-500"&gt;&lt;tr&gt;&lt;th className="text-left py-1.5"&gt;Bulan&lt;/th&gt;&lt;th className="text-right"&gt;Masuk&lt;/th&gt;&lt;th className="text-right"&gt;Keluar&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+              &lt;tbody className="divide-y divide-slate-100"&gt;{data.map(d =&gt; &lt;tr key={d.kunci}&gt;&lt;td className="py-1.5"&gt;{d.label}&lt;/td&gt;&lt;td className="text-right tabular"&gt;{fmtNo(d.masuk)}&lt;/td&gt;&lt;td className="text-right tabular"&gt;{fmtNo(d.keluar)}&lt;/td&gt;&lt;/tr&gt;)}&lt;/tbody&gt;&lt;/table&gt;
+          ) : (
+            &lt;div className="relative" ref={ref}&gt;
+              &lt;svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} className="block" role="img" aria-label="Carta stok masuk dan keluar mengikut bulan"&gt;
+                {[0, 0.25, 0.5, 0.75, 1].map(f =&gt; (
+                  &lt;g key={f}&gt;&lt;line x1={pl} x2={W - pr} y1={y(max * f)} y2={y(max * f)} stroke="#e2e8f0" strokeDasharray={f === 0 ? '' : '3 4'} /&gt;&lt;text x={pl - 8} y={y(max * f) + 4} textAnchor="end" fontSize="11" fill="#94a3b8"&gt;{fmtRingkas(max * f)}&lt;/text&gt;&lt;/g&gt;
+                ))}
+                {data.map((d, i) =&gt; {
+                  const cx = pl + gw * i + gw / 2;
+                  return (
+                    &lt;g key={d.kunci} onMouseEnter={() =&gt; setHover(i)} onMouseLeave={() =&gt; setHover(null)}&gt;
+                      &lt;rect x={pl + gw * i} y={pt} width={gw} height={ih} fill={hover === i ? '#f1f5f9' : 'transparent'} rx="6" /&gt;
+                      &lt;path d={barAtasBulat(cx - bw - 1, y(d.masuk), bw, pt + ih - y(d.masuk))} fill={WARNA.masuk} /&gt;
+                      &lt;path d={barAtasBulat(cx + 1, y(d.keluar), bw, pt + ih - y(d.keluar))} fill={WARNA.keluar} /&gt;
+                      &lt;text x={cx} y={H - 8} textAnchor="middle" fontSize="11" fill={hover === i ? '#1e293b' : '#64748b'} fontWeight={hover === i ? 600 : 400}&gt;{d.label}&lt;/text&gt;
+                    &lt;/g&gt;
+                  );
+                })}
+              &lt;/svg&gt;
+              {hover !== null &amp;&amp; (
+                &lt;div className="absolute pointer-events-none bg-slate-900 text-white rounded-lg px-3 py-2 text-xs shadow-lg" style={{ left: `${((pl + gw * hover + gw / 2) / W) * 100}%`, top: 0, transform: `translateX(${hover &gt; data.length / 2 ? '-105%' : '5%'})` }}&gt;
+                  &lt;div className="font-semibold mb-1"&gt;{data[hover].labelPenuh}&lt;/div&gt;
+                  &lt;div className="flex items-center gap-1.5"&gt;&lt;span className="w-2 h-2 rounded-full" style={{ background: WARNA.masuk }} /&gt;Masuk &lt;b className="ml-auto pl-3 tabular"&gt;{fmtNo(data[hover].masuk)}&lt;/b&gt;&lt;/div&gt;
+                  &lt;div className="flex items-center gap-1.5"&gt;&lt;span className="w-2 h-2 rounded-full" style={{ background: WARNA.keluar }} /&gt;Keluar &lt;b className="ml-auto pl-3 tabular"&gt;{fmtNo(data[hover].keluar)}&lt;/b&gt;&lt;/div&gt;
+                &lt;/div&gt;
+              )}
+            &lt;/div&gt;
+          )}
+        &lt;/div&gt;
+      );
+    }
+
+    function CartaDonut({ data, jumlah, labelTengah }) {
+      const [hover, setHover] = useState(null);
+      const R = 70, r = 46, C = 90;
+      let sudut = -Math.PI / 2;
+      const arka = data.map(d =&gt; {
+        const a = (d.nilai / jumlah) * Math.PI * 2, s = sudut, e = sudut + a; sudut = e;
+        const p = (rad, ang) =&gt; [C + rad * Math.cos(ang), C + rad * Math.sin(ang)];
+        const besar = a &gt; Math.PI ? 1 : 0;
+        const [x1, y1] = p(R, s), [x2, y2] = p(R, e), [x3, y3] = p(r, e), [x4, y4] = p(r, s);
+        const path = data.length === 1 ? null : `M${x1},${y1}A${R},${R} 0 ${besar} 1 ${x2},${y2}L${x3},${y3}A${r},${r} 0 ${besar} 0 ${x4},${y4}Z`;
+        return { ...d, path };
+      });
+      const aktifD = hover !== null ? data[hover] : null;
+      return (
+        &lt;div className="flex flex-col sm:flex-row lg:flex-col items-center gap-4"&gt;
+          &lt;svg viewBox="0 0 180 180" className="w-40 h-40 flex-shrink-0" role="img" aria-label="Carta pecahan pengeluaran mengikut item"&gt;
+            {arka.map((d, i) =&gt; d.path
+              ? &lt;path key={d.nama} d={d.path} fill={d.warna} stroke="#fff" strokeWidth="2" opacity={hover === null || hover === i ? 1 : 0.35} onMouseEnter={() =&gt; setHover(i)} onMouseLeave={() =&gt; setHover(null)} /&gt;
+              : &lt;circle key={d.nama} cx={C} cy={C} r={(R + r) / 2} fill="none" stroke={d.warna} strokeWidth={R - r} /&gt;)}
+            &lt;text x={C} y={C - 2} textAnchor="middle" fontSize="20" fontWeight="700" fill="#0f172a"&gt;{fmtNo(aktifD ? aktifD.nilai : jumlah)}&lt;/text&gt;
+            &lt;text x={C} y={C + 15} textAnchor="middle" fontSize="10" fill="#64748b"&gt;{aktifD ? `${Math.round(aktifD.nilai / jumlah * 100)}%` : labelTengah}&lt;/text&gt;
+          &lt;/svg&gt;
+          &lt;ul className="w-full space-y-1.5 text-xs"&gt;
+            {data.map((d, i) =&gt; (
+              &lt;li key={d.nama} onMouseEnter={() =&gt; setHover(i)} onMouseLeave={() =&gt; setHover(null)} className={`flex items-center gap-2 rounded-md px-1.5 py-1 ${hover === i ? 'bg-slate-50' : ''}`}&gt;
+                &lt;span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: d.warna }} /&gt;
+                &lt;span className="text-slate-700 truncate"&gt;{d.nama}&lt;/span&gt;
+                &lt;span className="ml-auto tabular font-semibold text-slate-800"&gt;{fmtNo(d.nilai)}&lt;/span&gt;
+                &lt;span className="tabular text-slate-400 w-9 text-right"&gt;{Math.round(d.nilai / jumlah * 100)}%&lt;/span&gt;
+              &lt;/li&gt;
+            ))}
+          &lt;/ul&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    function kiraAmaran(transaksi, items, lokasiSenarai) {
+      const out = [];
+      lokasiSenarai.forEach(l =&gt; {
+        const r = kiraRingkasan(transaksi.filter(t =&gt; t.lokasi === l), items);
+        items.forEach(i =&gt; { const b = r[i.nama].akhir; if (b &lt; 0 || (i.stokMin &gt; 0 &amp;&amp; b &lt;= i.stokMin)) out.push({ lokasi: l, item: i.nama, baki: b, min: i.stokMin }); });
+      });
+      return out.sort((a, b) =&gt; (a.baki - a.min) - (b.baki - b.min));
+    }
+
+    // ===================== PAPAN PEMUKA =====================
+    function KadKPI({ label, nilai, sub, Icon, warna, onClick }) {
+      return (
+        &lt;div className="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 p-4 md:p-5"&gt;
+          &lt;div className="flex items-start justify-between"&gt;
+            &lt;div className="w-11 h-11 rounded-xl flex items-center justify-center text-white shadow-sm" style={{ background: warna }}&gt;&lt;Icon className="w-5 h-5" /&gt;&lt;/div&gt;
+            {onClick &amp;&amp; &lt;button onClick={onClick} className="w-8 h-8 rounded-full bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center" aria-label={`Buka ${label}`}&gt;&lt;ChevronRight className="w-4 h-4" /&gt;&lt;/button&gt;}
+          &lt;/div&gt;
+          &lt;div className="mt-4 text-[11px] font-semibold uppercase tracking-wide text-slate-500"&gt;{label}&lt;/div&gt;
+          &lt;div className="text-2xl md:text-[28px] font-bold text-slate-900 tabular leading-tight mt-0.5"&gt;{nilai}&lt;/div&gt;
+          {sub &amp;&amp; &lt;div className="text-[11px] text-slate-500 mt-1"&gt;{sub}&lt;/div&gt;}
+        &lt;/div&gt;
+      );
+    }
+
+    function PapanPemuka({ tetapan, dataLokasi, transaksi, lokasiPilihan, kebenaran, hariIni, amaran, pilihTab }) {
+      const items = tetapan.items;
+      const semua = lokasiPilihan === 'SEMUA';
+      const bulanSemasa = hariIni.slice(0, 7);
+      const [semuaAmaran, setSemuaAmaran] = useState(false);
+      const baki = useMemo(() =&gt; kiraRingkasan(dataLokasi, items, { abaiPindahanDalaman: semua }), [dataLokasi, items, semua]);
+      const jumlahBaki = Object.values(baki).reduce((s, x) =&gt; s + Math.max(0, x.akhir), 0);
+
+      // 6 bulan terakhir
+      const siriBulan = useMemo(() =&gt; {
+        const [y0, m0] = bulanSemasa.split('-').map(Number);
+        const out = [];
+        for (let i = 5; i &gt;= 0; i--) {
+          const d = new Date(y0, m0 - 1 - i, 1);
+          const kunci = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+          out.push({ kunci, label: BULAN_PENDEK[d.getMonth()], labelPenuh: fmtBulan(kunci).replace(/^(\w)(\w*)/, (_, a, b) =&gt; a + b.toLowerCase()), masuk: 0, keluar: 0 });
+        }
+        dataLokasi.forEach(t =&gt; {
+          if (!aktif(t) || (semua &amp;&amp; t.pasangan)) return;
+          const b = out.find(x =&gt; x.kunci === t.tarikh.slice(0, 7)); if (!b) return;
+          if (isMasuk(t)) b.masuk += t.kuantiti; else b.keluar += t.kuantiti;
+        });
+        return out;
+      }, [dataLokasi, bulanSemasa, semua]);
+      const bulanIniData = siriBulan[siriBulan.length - 1];
+      const txBulan = dataLokasi.filter(t =&gt; aktif(t) &amp;&amp; t.tarikh.startsWith(bulanSemasa));
+
+      const donut = useMemo(() =&gt; {
+        const ikut = {};
+        txBulan.filter(t =&gt; !isMasuk(t) &amp;&amp; !(semua &amp;&amp; t.pasangan)).forEach(t =&gt; { ikut[t.item] = (ikut[t.item] || 0) + t.kuantiti; });
+        const susun = Object.entries(ikut).sort((a, b) =&gt; b[1] - a[1]);
+        const atas = susun.slice(0, 5).map(([nama, nilai], i) =&gt; ({ nama, nilai, warna: WARNA_KATEGORI[i] }));
+        const lain = susun.slice(5).reduce((s, x) =&gt; s + x[1], 0);
+        if (lain &gt; 0) atas.push({ nama: 'Lain-lain', nilai: lain, warna: WARNA_LAIN });
+        return { data: atas, jumlah: susun.reduce((s, x) =&gt; s + x[1], 0) };
+      }, [txBulan, semua]);
+
+      const lokasiDisemak = semua ? kebenaran.lokasiDilihat : [lokasiPilihan];
+      const matriks = useMemo(() =&gt; { const m = {}; lokasiDisemak.forEach(l =&gt; { m[l] = kiraRingkasan(transaksi.filter(t =&gt; t.lokasi === l), items); }); return m; }, [transaksi, items, lokasiPilihan]);
+      const terkini = dataLokasi.filter(aktif).slice(0, 6);
+      const habis = amaran.filter(a =&gt; a.baki &lt;= 0).length;
+      const namaBulan = bulanIniData.labelPenuh;
+      const th = 'text-left text-[11px] font-semibold text-slate-500 uppercase tracking-wide px-3 md:px-4 py-2.5';
+
+      return (
+        &lt;div className="space-y-4 md:space-y-5"&gt;
+          &lt;div className="px-1 flex flex-wrap items-end justify-between gap-2"&gt;
+            &lt;div&gt;&lt;h1 className="text-xl font-bold text-slate-900"&gt;Papan Pemuka&lt;/h1&gt;&lt;p className="text-sm text-slate-500"&gt;{semua ? 'Keseluruhan negeri' : lokasiPilihan} · {namaBulan}&lt;/p&gt;&lt;/div&gt;
+          &lt;/div&gt;
+
+          &lt;div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4"&gt;
+            &lt;KadKPI label="Jumlah baki stok" nilai={fmtNo(jumlahBaki)} sub={`${items.length} jenis item`} Icon={Boxes} warna="#12a07a" onClick={() =&gt; document.getElementById('baki-stok')?.scrollIntoView({ behavior: 'smooth' })} /&gt;
+            &lt;KadKPI label="Keluar bulan ini" nilai={fmtNo(bulanIniData.keluar)} sub={`Masuk ${fmtNo(bulanIniData.masuk)} unit`} Icon={TrendingDown} warna="#f07b22" onClick={() =&gt; pilihTab('laporan')} /&gt;
+            &lt;KadKPI label="Stok rendah / habis" nilai={fmtNo(amaran.length)} sub={habis ? `${habis} habis atau negatif` : 'Tiada item habis'} Icon={AlertTriangle} warna="#e5484d" onClick={() =&gt; document.getElementById('amaran-stok')?.scrollIntoView({ behavior: 'smooth' })} /&gt;
+            &lt;KadKPI label="Transaksi bulan ini" nilai={fmtNo(txBulan.length)} sub={`${fmtNo(dataLokasi.filter(aktif).length)} rekod aktif`} Icon={ArrowRightLeft} warna="#1f4fd1" onClick={() =&gt; pilihTab('transaksi')} /&gt;
+          &lt;/div&gt;
+
+          &lt;div className="grid lg:grid-cols-3 gap-4 md:gap-5 [&amp;&gt;*]:min-w-0"&gt;
+            &lt;Kad className="lg:col-span-2" title="Stok Masuk &amp; Keluar" actions={&lt;span className="text-[11px] text-slate-500 bg-slate-50 ring-1 ring-slate-200 rounded-md px-2 py-1"&gt;6 bulan&lt;/span&gt;}&gt;
+              &lt;div className="px-4 md:px-5 pb-4 pt-3"&gt;&lt;CartaBar data={siriBulan} /&gt;&lt;/div&gt;
+            &lt;/Kad&gt;
+            &lt;Kad title="Pengeluaran Ikut Item" actions={&lt;span className="text-[11px] text-slate-500"&gt;{namaBulan}&lt;/span&gt;}&gt;
+              &lt;div className="p-4 md:p-5"&gt;{donut.jumlah &gt; 0 ? &lt;CartaDonut data={donut.data} jumlah={donut.jumlah} labelTengah="unit keluar" /&gt; : &lt;div className="py-10 text-center text-sm text-slate-500"&gt;Tiada pengeluaran direkod bulan ini.&lt;/div&gt;}&lt;/div&gt;
+            &lt;/Kad&gt;
+          &lt;/div&gt;
+
+          &lt;div className="grid lg:grid-cols-2 gap-4 md:gap-5 [&amp;&gt;*]:min-w-0"&gt;
+            &lt;div id="amaran-stok"&gt;
+            &lt;Kad title={&lt;span className="flex items-center gap-2"&gt;&lt;AlertTriangle className="w-4 h-4 text-red-500" /&gt;Amaran Stok Rendah&lt;/span&gt;} actions={amaran.length &gt; 5 &amp;&amp; &lt;button onClick={() =&gt; setSemuaAmaran(s =&gt; !s)} className="text-xs font-semibold text-brand-600 hover:underline"&gt;{semuaAmaran ? 'Ringkaskan' : `Lihat semua (${amaran.length})`}&lt;/button&gt;}&gt;
+              {amaran.length === 0 ? &lt;div className="p-8 text-center text-sm text-slate-500"&gt;&lt;CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-emerald-500" /&gt;Semua item melebihi paras minimum.&lt;/div&gt; : (
+                &lt;div className="overflow-x-auto"&gt;&lt;table className="w-full text-sm"&gt;
+                  &lt;thead className="bg-slate-50/80"&gt;&lt;tr&gt;&lt;th className={th}&gt;Item&lt;/th&gt;&lt;th className={`${th} hidden sm:table-cell`}&gt;Lokasi&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Min&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Baki&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+                  &lt;tbody className="divide-y divide-slate-100"&gt;{amaran.slice(0, semuaAmaran ? 999 : 5).map((a, i) =&gt; { const st = statusStok(a.baki, a.min); return (
+                    &lt;tr key={i}&gt;&lt;td className="px-3 md:px-4 py-2.5"&gt;&lt;div className="font-medium text-slate-800"&gt;{a.item}&lt;/div&gt;&lt;div className="text-[11px] text-slate-500 sm:hidden"&gt;{a.lokasi}&lt;/div&gt;&lt;/td&gt;&lt;td className="px-3 md:px-4 py-2.5 text-xs text-slate-600 hidden sm:table-cell"&gt;{a.lokasi}&lt;/td&gt;&lt;td className="px-3 md:px-4 py-2.5 text-right tabular text-slate-500"&gt;{fmtNo(a.min)}&lt;/td&gt;&lt;td className="px-3 md:px-4 py-2.5 text-right"&gt;&lt;div className={`tabular font-bold ${a.baki &lt;= 0 ? 'text-red-600' : 'text-amber-700'}`}&gt;{fmtNo(a.baki)}&lt;/div&gt;&lt;Lencana cls={st.cls}&gt;{st.label}&lt;/Lencana&gt;&lt;/td&gt;&lt;/tr&gt;
+                  ); })}&lt;/tbody&gt;
+                &lt;/table&gt;&lt;/div&gt;
+              )}
+            &lt;/Kad&gt;
+            &lt;/div&gt;
+            &lt;Kad title="Transaksi Terkini" actions={&lt;button onClick={() =&gt; pilihTab('transaksi')} className="text-xs font-semibold text-brand-600 hover:underline"&gt;Lihat semua&lt;/button&gt;}&gt;
+              &lt;div className="overflow-x-auto"&gt;&lt;table className="w-full text-sm"&gt;
+                &lt;thead className="bg-slate-50/80"&gt;&lt;tr&gt;&lt;th className={th}&gt;Tarikh&lt;/th&gt;&lt;th className={th}&gt;Item&lt;/th&gt;&lt;th className={`${th} hidden sm:table-cell`}&gt;Jenis&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Kuantiti&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+                &lt;tbody className="divide-y divide-slate-100"&gt;{terkini.map(t =&gt; (
+                  &lt;tr key={t.id}&gt;&lt;td className="px-3 md:px-4 py-2.5 tabular text-xs text-slate-600 whitespace-nowrap"&gt;{fmtTarikh(t.tarikh)}&lt;/td&gt;&lt;td className="px-3 md:px-4 py-2.5"&gt;&lt;div className="font-medium text-slate-800"&gt;{t.item}&lt;/div&gt;&lt;div className="text-[11px] text-slate-500 truncate max-w-[180px]"&gt;{semua ? t.lokasi : (t.direkodOleh || '—')}&lt;/div&gt;&lt;/td&gt;&lt;td className="px-3 md:px-4 py-2.5 text-xs text-slate-600 hidden sm:table-cell"&gt;{t.jenis}&lt;/td&gt;&lt;td className={`px-3 md:px-4 py-2.5 text-right tabular font-bold ${isMasuk(t) ? 'text-emerald-700' : 'text-slate-800'}`}&gt;{isMasuk(t) ? '+' : '−'}{fmtNo(t.kuantiti)}&lt;/td&gt;&lt;/tr&gt;
+                ))}{terkini.length === 0 &amp;&amp; &lt;tr&gt;&lt;td colSpan="4" className="px-4 py-8 text-center text-slate-500"&gt;Belum ada transaksi.&lt;/td&gt;&lt;/tr&gt;}&lt;/tbody&gt;
+              &lt;/table&gt;&lt;/div&gt;
+            &lt;/Kad&gt;
+          &lt;/div&gt;
+
+          &lt;div id="baki-stok"&gt;
+          &lt;Kad title={semua ? 'Baki Stok Mengikut Lokasi' : 'Baki Stok Semasa'}&gt;
+            &lt;div className="overflow-x-auto"&gt;&lt;table className={`w-full text-sm ${semua ? 'min-w-[960px]' : ''}`}&gt;
+              &lt;thead className="bg-slate-50/80"&gt;&lt;tr&gt;
+                &lt;th className={`${th} sticky left-0 bg-slate-50`}&gt;Item&lt;/th&gt;
+                {semua ? lokasiDisemak.map(l =&gt; &lt;th key={l} className={`${th} text-right normal-case`}&gt;{l.replace('Daerah ', '').replace(' (HQ)', '')}&lt;/th&gt;) : (&lt;&gt;&lt;th className={`${th} text-right hidden sm:table-cell`}&gt;Masuk&lt;/th&gt;&lt;th className={`${th} text-right hidden sm:table-cell`}&gt;Keluar&lt;/th&gt;&lt;/&gt;)}
+                &lt;th className={`${th} text-right`}&gt;{semua ? 'Jumlah' : 'Baki'}&lt;/th&gt;{!semua &amp;&amp; &lt;th className={th}&gt;Status&lt;/th&gt;}
+              &lt;/tr&gt;&lt;/thead&gt;
+              &lt;tbody className="divide-y divide-slate-100"&gt;{items.map(i =&gt; { const b = baki[i.nama]; const st = statusStok(b.akhir, i.stokMin); return (
+                &lt;tr key={i.nama} className="hover:bg-slate-50/60"&gt;
+                  &lt;td className="px-3 md:px-4 py-2.5 font-medium text-slate-800 sticky left-0 bg-white"&gt;{i.nama}&lt;/td&gt;
+                  {semua ? lokasiDisemak.map(l =&gt; { const v = matriks[l][i.nama].akhir; return &lt;td key={l} className={`px-3 md:px-4 py-2.5 text-right tabular ${v &lt; 0 ? 'text-red-600 font-bold' : (i.stokMin &gt; 0 &amp;&amp; v &lt;= i.stokMin ? 'text-amber-700 font-semibold' : 'text-slate-700')}`}&gt;{fmtNo(v)}&lt;/td&gt;; })
+                    : (&lt;&gt;&lt;td className="px-3 md:px-4 py-2.5 text-right tabular text-slate-600 hidden sm:table-cell"&gt;{fmtNo(b.masuk)}&lt;/td&gt;&lt;td className="px-3 md:px-4 py-2.5 text-right tabular text-slate-600 hidden sm:table-cell"&gt;{fmtNo(b.keluar)}&lt;/td&gt;&lt;/&gt;)}
+                  &lt;td className={`px-3 md:px-4 py-2.5 text-right tabular font-bold ${b.akhir &lt; 0 ? 'text-red-600' : 'text-slate-900'}`}&gt;{fmtNo(b.akhir)}&lt;/td&gt;
+                  {!semua &amp;&amp; &lt;td className="px-3 md:px-4 py-2.5"&gt;&lt;Lencana cls={st.cls}&gt;{st.label}&lt;/Lencana&gt;&lt;/td&gt;}
+                &lt;/tr&gt;
+              ); })}&lt;/tbody&gt;
+            &lt;/table&gt;&lt;/div&gt;
+            {semua &amp;&amp; &lt;p className="px-3 md:px-4 py-2.5 text-[11px] text-slate-500 border-t border-slate-100"&gt;Angka oren = pada atau bawah paras minimum, merah = habis/negatif. Pindahan antara lokasi tidak dikira sebagai masuk/keluar di peringkat negeri.&lt;/p&gt;}
+          &lt;/Kad&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    // ===================== TRANSAKSI =====================
+    function Transaksi({ pengguna, kebenaran, tetapan, hariIni, transaksi, dataLokasi, lokasiPilihan, terimaData, paparMesej, setDialog, cariHantar }) {
+      const items = tetapan.items.map(i =&gt; i.nama);
+      const lokasiTulis = kebenaran.lokasiDitulis;
+      const bolehTulis = lokasiTulis.length &gt; 0;
+      const isAdmin = pengguna.peranan === 'ADMIN_UPK';
+      const lokasiLalai = () =&gt; lokasiTulis.includes(lokasiPilihan) ? lokasiPilihan : lokasiTulis[0];
+      const kosong = () =&gt; ({ tarikh: hariIni, lokasi: lokasiLalai(), jenis: JENIS_TRANSAKSI[0], item: items[0] || '', kuantiti: '', siriKursus: '', jumlahPeserta: '', rujukan: '', catatan: '', lokasiPenerima: '', sebab: '' });
+      const [borang, setBorang] = useState(kosong);
+      const [editId, setEditId] = useState(null);
+      const [simpan, setSimpan] = useState(false);
+      const [cari, setCari] = useState(cariHantar ? cariHantar.q : ''); const [tItem, setTItem] = useState(''); const [tJenis, setTJenis] = useState(''); const [tBulan, setTBulan] = useState(''); const [papBatal, setPapBatal] = useState(false);
+      const [had, setHad] = useState(50);
+      useEffect(() =&gt; { if (cariHantar &amp;&amp; cariHantar.n) setCari(cariHantar.q); }, [cariHantar &amp;&amp; cariHantar.n]);
+      useEffect(() =&gt; { if (!editId &amp;&amp; lokasiTulis.includes(lokasiPilihan)) setBorang(b =&gt; ({ ...b, lokasi: lokasiPilihan })); }, [lokasiPilihan]);
+
+      const set = (k) =&gt; (e) =&gt; setBorang(b =&gt; ({ ...b, [k]: e.target.value }));
+      const rekodEdit = editId ? transaksi.find(t =&gt; t.id === editId) : null;
+      const berpasangan = !!(rekodEdit &amp;&amp; rekodEdit.pasangan);
+      const lokasiKawalan = (t) =&gt; { if (!t.pasangan || t.arah === 'Keluar') return t.lokasi; const p = transaksi.find(x =&gt; x.id === t.pasangan); return p ? p.lokasi : null; };
+      const bolehUbah = (t) =&gt; aktif(t) &amp;&amp; lokasiTulis.includes(lokasiKawalan(t));
+
+      const jenisBerkesan = berpasangan ? rekodEdit.jenis : borang.jenis;
+      const keluar = !JENIS_MASUK.includes(jenisBerkesan);
+      const bakiSemasa = useMemo(() =&gt; transaksi.filter(t =&gt; aktif(t) &amp;&amp; t.lokasi === borang.lokasi &amp;&amp; t.item === borang.item &amp;&amp; t.id !== editId).reduce((s, t) =&gt; s + (isMasuk(t) ? t.kuantiti : -t.kuantiti), 0), [transaksi, borang.lokasi, borang.item, editId]);
+      const qty = Number(borang.kuantiti) || 0;
+      const bakiSelepas = bakiSemasa + (keluar ? -qty : qty);
+
+      const hantar = async (paksa = false) =&gt; {
+        if (!(Number.isInteger(qty) &amp;&amp; qty &gt; 0)) return paparMesej('Sila masukkan kuantiti nombor bulat lebih daripada 0.');
+        setSimpan(true);
+        try {
+          const p = { ...borang, kuantiti: qty, paksa };
+          let d;
+          if (editId) d = await api('kemaskini', { ...p, id: editId });
+          else if (borang.jenis === 'Pindahan Keluar' &amp;&amp; borang.lokasiPenerima) d = await api('pindahan', p);
+          else d = await api('tambah', p);
+          terimaData(d); setEditId(null); setBorang(kosong());
+        } catch (e) {
+          if (e.kod === 'BAKI_TIDAK_CUKUP' &amp;&amp; kebenaran.paksaBaki &amp;&amp; !paksa) {
+            setDialog({ tajuk: 'Baki tidak mencukupi', bahaya: true, labelYa: 'Paksa simpan', mesej: `${e.message}\n\nSimpan juga? Baki akan menjadi negatif.`, onYa: async () =&gt; { setDialog(null); await hantar(true); } });
+          } else paparMesej(e.message, 'Tidak disimpan');
+        } finally { setSimpan(false); }
+      };
+
+      const mulaEdit = (t) =&gt; { setEditId(t.id); setBorang({ tarikh: t.tarikh, lokasi: t.lokasi, jenis: t.jenis, item: t.item, kuantiti: t.kuantiti, siriKursus: t.siriKursus || '', jumlahPeserta: t.jumlahPeserta ?? '', rujukan: t.rujukan || '', catatan: t.catatan || '', lokasiPenerima: '', sebab: '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      const batal = (t, paksa = false) =&gt; setDialog({
+        tajuk: 'Padam rekod', bahaya: true, labelYa: 'Padam',
+        mesej: `${t.item} · ${fmtNo(t.kuantiti)} unit · ${fmtTarikh(t.tarikh)} · ${t.lokasi}${t.pasangan ? '\n\nIni rekod pindahan. Kedua-dua rekod (keluar &amp; masuk) akan dipadam.' : ((t.jenis === 'Pindahan Keluar' || t.jenis === 'Pindahan Masuk') ? '\n\nIni rekod pindahan lama. Padam juga rekod pasangannya di lokasi satu lagi supaya baki kedua-dua lokasi tepat.' : '')}\n\nRekod akan dipadam daripada Google Sheet.`,
+        onYa: async (sebab) =&gt; {
+          try { terimaData(await api('batal', { id: t.id, sebab, paksa })); setDialog(null); if (editId === t.id) { setEditId(null); setBorang(kosong()); } }
+          catch (e) {
+            if (e.kod === 'BAKI_TIDAK_CUKUP' &amp;&amp; kebenaran.paksaBaki &amp;&amp; !paksa) setDialog({ tajuk: 'Pemadaman menjejaskan baki', bahaya: true, labelYa: 'Padam juga', mesej: e.message + '\n\nStok ini sudah digunakan. Padam juga?', onYa: async () =&gt; { try { terimaData(await api('batal', { id: t.id, sebab, paksa: true })); setDialog(null); } catch (e2) { paparMesej(e2.message, 'Gagal'); } } });
+            else paparMesej(e.message, 'Gagal dipadam');
+          }
+        }
+      });
+
+      const senarai = useMemo(() =&gt; {
+        const q = cari.trim().toLowerCase();
+        return dataLokasi.filter(t =&gt; (papBatal || aktif(t)) &amp;&amp; (!tItem || t.item === tItem) &amp;&amp; (!tJenis || t.jenis === tJenis) &amp;&amp; (!tBulan || t.tarikh.startsWith(tBulan)) &amp;&amp;
+          (!q || [t.id, t.item, t.jenis, t.rujukan, t.siriKursus, t.catatan, t.direkodOleh, t.lokasi].join(' ').toLowerCase().includes(q)));
+      }, [dataLokasi, cari, tItem, tJenis, tBulan, papBatal]);
+      const bilBatal = dataLokasi.filter(t =&gt; !aktif(t)).length;
+
+      return (
+        &lt;div className="grid grid-cols-1 lg:grid-cols-12 gap-5 [&amp;&gt;*]:min-w-0"&gt;
+          {bolehTulis ? (
+          &lt;Kad className="lg:col-span-4 h-fit lg:sticky lg:top-24" title={&lt;span className={`flex items-center gap-2 ${editId ? 'text-blue-700' : ''}`}&gt;{editId ? &lt;Edit className="w-4 h-4" /&gt; : &lt;PlusCircle className="w-4 h-4" /&gt;}{editId ? 'Kemaskini Rekod' : 'Rekod Transaksi Baharu'}&lt;/span&gt;}&gt;
+            &lt;form onSubmit={e =&gt; { e.preventDefault(); hantar(); }} className="p-5 grid grid-cols-2 gap-3.5"&gt;
+              {editId &amp;&amp; &lt;div className="col-span-2 text-[11px] text-slate-500 -mb-1"&gt;ID: &lt;span className="font-mono"&gt;{editId}&lt;/span&gt;&lt;/div&gt;}
+              &lt;Medan label="Lokasi" nota={editId &amp;&amp; !isAdmin ? 'Lokasi rekod hanya boleh diubah oleh Admin UPK.' : null}&gt;
+                &lt;select className={inputCls} value={borang.lokasi} onChange={set('lokasi')} disabled={simpan || (editId &amp;&amp; (!isAdmin || berpasangan)) || lokasiTulis.length === 1}&gt;{(editId &amp;&amp; !lokasiTulis.includes(borang.lokasi) ? [borang.lokasi] : lokasiTulis).map(l =&gt; &lt;option key={l} value={l}&gt;{l}&lt;/option&gt;)}&lt;/select&gt;
+              &lt;/Medan&gt;
+              &lt;Medan label="Tarikh" span={1}&gt;&lt;input type="date" max={hariIni} required className={inputCls} value={borang.tarikh} onChange={set('tarikh')} disabled={simpan} /&gt;&lt;/Medan&gt;
+              &lt;Medan label="Kuantiti" span={1}&gt;&lt;input type="number" inputMode="numeric" min="1" step="1" required className={`${inputCls} tabular ${keluar &amp;&amp; bakiSelepas &lt; 0 ? 'border-red-400 ring-1 ring-red-200' : ''}`} value={borang.kuantiti} onChange={set('kuantiti')} disabled={simpan} /&gt;&lt;/Medan&gt;
+              &lt;Medan label="Item"&gt;&lt;select className={inputCls} value={borang.item} onChange={set('item')} disabled={simpan}&gt;{items.map(i =&gt; &lt;option key={i}&gt;{i}&lt;/option&gt;)}&lt;/select&gt;&lt;/Medan&gt;
+              &lt;Medan label="Jenis transaksi"&gt;&lt;select className={inputCls} value={jenisBerkesan} onChange={set('jenis')} disabled={simpan || berpasangan}&gt;{JENIS_TRANSAKSI.map(j =&gt; &lt;option key={j}&gt;{j}&lt;/option&gt;)}&lt;/select&gt;&lt;/Medan&gt;
+              &lt;div className="col-span-2 -mt-1 text-[11px] flex items-center justify-between rounded-md bg-slate-50 ring-1 ring-slate-200 px-3 py-1.5"&gt;&lt;span className="text-slate-500"&gt;Baki {borang.item} di lokasi ini&lt;/span&gt;&lt;span className={`font-semibold tabular ${bakiSelepas &lt; 0 ? 'text-red-700' : 'text-slate-800'}`}&gt;{fmtNo(bakiSemasa)}{qty &gt; 0 &amp;&amp; ` → ${fmtNo(bakiSelepas)}`}&lt;/span&gt;&lt;/div&gt;
+              {!editId &amp;&amp; borang.jenis === 'Pindahan Keluar' &amp;&amp; (
+                &lt;Medan label="Pindahan ke lokasi" nota="Pilih lokasi penerima supaya rekod Pindahan Masuk dicipta serentak di sana."&gt;
+                  &lt;select className={inputCls} value={borang.lokasiPenerima} onChange={set('lokasiPenerima')}&gt;&lt;option value=""&gt;Tiada (keluar ke pihak luar)&lt;/option&gt;{kebenaran.lokasiDilihat.concat(tetapan.lokasi.map(l =&gt; l.nama)).filter((l, i, a) =&gt; a.indexOf(l) === i &amp;&amp; l !== borang.lokasi).map(l =&gt; &lt;option key={l}&gt;{l}&lt;/option&gt;)}&lt;/select&gt;
+                &lt;/Medan&gt;
+              )}
+              {berpasangan &amp;&amp; &lt;div className="col-span-2 text-[11px] text-blue-800 bg-blue-50 ring-1 ring-blue-100 rounded-md px-3 py-2"&gt;Rekod pindahan berpasangan. Tarikh, item, kuantiti, rujukan dan catatan dikemaskini pada kedua-dua lokasi.&lt;/div&gt;}
+              {jenisBerkesan === 'Pengeluaran Kursus' &amp;&amp; (&lt;&gt;
+                &lt;Medan label="Siri kursus" span={1}&gt;&lt;input className={inputCls} placeholder="Siri 1/2026" value={borang.siriKursus} onChange={set('siriKursus')} disabled={simpan} /&gt;&lt;/Medan&gt;
+                &lt;Medan label="Jumlah peserta" span={1}&gt;&lt;input type="number" inputMode="numeric" min="0" className={inputCls} value={borang.jumlahPeserta} onChange={set('jumlahPeserta')} disabled={simpan} /&gt;&lt;/Medan&gt;
+              &lt;/&gt;)}
+              &lt;Medan label="No. DO / Rujukan"&gt;&lt;input className={inputCls} value={borang.rujukan} onChange={set('rujukan')} disabled={simpan} /&gt;&lt;/Medan&gt;
+              &lt;Medan label="Catatan"&gt;&lt;textarea rows="2" className={`${inputCls} resize-none`} value={borang.catatan} onChange={set('catatan')} disabled={simpan} /&gt;&lt;/Medan&gt;
+              &lt;div className="col-span-2 flex gap-2 pt-1"&gt;
+                &lt;Butang type="submit" varian={editId ? 'biru' : 'utama'} className="flex-1 py-2.5" disabled={simpan}&gt;{simpan &amp;&amp; &lt;Loader2 className="w-4 h-4 animate-spin" /&gt;}{editId ? 'Simpan Perubahan' : 'Simpan Transaksi'}&lt;/Butang&gt;
+                {editId &amp;&amp; &lt;Butang type="button" varian="lembut" onClick={() =&gt; { setEditId(null); setBorang(kosong()); }}&gt;Batal&lt;/Butang&gt;}
+              &lt;/div&gt;
+            &lt;/form&gt;
+          &lt;/Kad&gt;
+          ) : (
+            &lt;Kad className="lg:col-span-4 h-fit"&gt;&lt;div className="p-5 flex items-start gap-3 text-sm text-slate-600"&gt;&lt;Eye className="w-5 h-5 text-slate-400 flex-shrink-0" /&gt;&lt;div&gt;&lt;div className="font-semibold text-slate-800"&gt;Akaun paparan sahaja&lt;/div&gt;Akaun ini boleh menyemak transaksi dan laporan sahaja.&lt;/div&gt;&lt;/div&gt;&lt;/Kad&gt;
+          )}
+
+          &lt;Kad className="lg:col-span-8" title={`Senarai Transaksi (${fmtNo(senarai.length)})`} actions={bilBatal &gt; 0 &amp;&amp; &lt;label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer"&gt;&lt;input type="checkbox" checked={papBatal} onChange={e =&gt; setPapBatal(e.target.checked)} /&gt;Papar dibatal ({bilBatal})&lt;/label&gt;}&gt;
+            &lt;div className="p-3 border-b border-slate-100 grid grid-cols-2 md:grid-cols-4 gap-2"&gt;
+              &lt;div className="relative col-span-2 md:col-span-1"&gt;&lt;Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /&gt;&lt;input className={`${inputCls} pl-8 py-1.5`} placeholder="Cari ID, rujukan, siri…" value={cari} onChange={e =&gt; setCari(e.target.value)} /&gt;&lt;/div&gt;
+              &lt;select className={`${inputCls} py-1.5`} value={tItem} onChange={e =&gt; setTItem(e.target.value)}&gt;&lt;option value=""&gt;Semua item&lt;/option&gt;{items.map(i =&gt; &lt;option key={i}&gt;{i}&lt;/option&gt;)}&lt;/select&gt;
+              &lt;select className={`${inputCls} py-1.5`} value={tJenis} onChange={e =&gt; setTJenis(e.target.value)}&gt;&lt;option value=""&gt;Semua jenis&lt;/option&gt;{JENIS_TRANSAKSI.map(j =&gt; &lt;option key={j}&gt;{j}&lt;/option&gt;)}&lt;/select&gt;
+              &lt;input type="month" className={`${inputCls} py-1.5`} value={tBulan} onChange={e =&gt; setTBulan(e.target.value)} /&gt;
+            &lt;/div&gt;
+            &lt;div className="overflow-x-auto"&gt;&lt;table className="w-full text-sm"&gt;
+              &lt;thead className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wide"&gt;&lt;tr&gt;&lt;th className="text-left font-semibold px-3 md:px-4 py-2.5"&gt;Tarikh&lt;/th&gt;{lokasiPilihan === 'SEMUA' &amp;&amp; &lt;th className="text-left font-semibold px-3 py-2.5 hidden md:table-cell"&gt;Lokasi&lt;/th&gt;}&lt;th className="text-left font-semibold px-3 py-2.5"&gt;Butiran&lt;/th&gt;&lt;th className="text-right font-semibold px-3 py-2.5"&gt;Kuantiti&lt;/th&gt;{bolehTulis &amp;&amp; &lt;th className="px-3 py-2.5 w-20"&gt;&lt;/th&gt;}&lt;/tr&gt;&lt;/thead&gt;
+              &lt;tbody className="divide-y divide-slate-100"&gt;
+                {senarai.slice(0, had).map(t =&gt; { const ubah = bolehUbah(t); const batalTx = !aktif(t); return (
+                  &lt;tr key={t.id} className={`align-top ${editId === t.id ? 'bg-blue-50' : batalTx ? 'bg-slate-50/70' : 'hover:bg-slate-50'}`}&gt;
+                    &lt;td className="px-3 md:px-4 py-2.5 whitespace-nowrap tabular text-slate-700"&gt;{fmtTarikh(t.tarikh)}&lt;/td&gt;
+                    {lokasiPilihan === 'SEMUA' &amp;&amp; &lt;td className="px-3 py-2.5 text-xs text-slate-600 max-w-[150px] hidden md:table-cell"&gt;{t.lokasi}&lt;/td&gt;}
+                    &lt;td className="px-3 py-2.5"&gt;
+                      &lt;div className={`font-semibold ${batalTx ? 'line-through text-slate-400' : 'text-slate-800'}`}&gt;{t.item}&lt;/div&gt;
+                      &lt;div className="flex flex-wrap items-center gap-1.5 mt-0.5"&gt;
+                        &lt;Lencana cls={batalTx ? 'bg-slate-100 text-slate-500 ring-slate-200' : isMasuk(t) ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : 'bg-slate-100 text-slate-700 ring-slate-200'}&gt;{t.jenis}&lt;/Lencana&gt;
+                        {t.pasangan &amp;&amp; &lt;Lencana cls="bg-blue-50 text-blue-700 ring-blue-200"&gt;Pindahan&lt;/Lencana&gt;}
+                        {batalTx &amp;&amp; &lt;Lencana cls="bg-red-50 text-red-700 ring-red-200"&gt;BATAL&lt;/Lencana&gt;}
+                        {lokasiPilihan === 'SEMUA' &amp;&amp; &lt;span className="text-[11px] text-slate-500 md:hidden"&gt;{t.lokasi}&lt;/span&gt;}
+                        {t.rujukan &amp;&amp; &lt;span className="text-[11px] text-slate-500"&gt;Ruj: {t.rujukan}&lt;/span&gt;}
+                        {t.siriKursus &amp;&amp; &lt;span className="text-[11px] text-slate-500"&gt;{t.siriKursus}{t.jumlahPeserta !== '' &amp;&amp; t.jumlahPeserta != null ? ` · ${t.jumlahPeserta} peserta` : ''}&lt;/span&gt;}
+                      &lt;/div&gt;
+                      {t.catatan &amp;&amp; &lt;div className="text-[11px] text-amber-800 bg-amber-50 rounded px-1.5 py-0.5 mt-1 inline-block"&gt;{t.catatan}&lt;/div&gt;}
+                      {batalTx &amp;&amp; &lt;div className="text-[11px] text-red-700 mt-1"&gt;Dibatal oleh {t.dibatalOleh} pada {fmtMasa(t.dibatalPada)}: {t.sebabBatal}&lt;/div&gt;}
+                      &lt;div className="text-[11px] text-slate-400 mt-1"&gt;{t.direkodOleh || '—'}{t.dikemaskiniOleh &amp;&amp; ` · dikemaskini ${t.dikemaskiniOleh} ${fmtMasa(t.dikemaskiniPada)}`}&lt;/div&gt;
+                    &lt;/td&gt;
+                    &lt;td className={`px-3 py-2.5 text-right tabular font-bold text-base whitespace-nowrap ${batalTx ? 'text-slate-400 line-through' : isMasuk(t) ? 'text-emerald-700' : 'text-slate-800'}`}&gt;{isMasuk(t) ? '+' : '−'}{fmtNo(t.kuantiti)}&lt;/td&gt;
+                    {bolehTulis &amp;&amp; &lt;td className="px-3 py-2.5"&gt;{ubah ? (
+                      &lt;div className="flex justify-end gap-1.5"&gt;
+                        &lt;button onClick={() =&gt; mulaEdit(t)} className="p-1.5 rounded-md text-blue-700 hover:bg-blue-50 ring-1 ring-blue-200" title="Kemaskini"&gt;&lt;Edit className="w-3.5 h-3.5" /&gt;&lt;/button&gt;
+                        &lt;button onClick={() =&gt; batal(t)} className="p-1.5 rounded-md text-red-700 hover:bg-red-50 ring-1 ring-red-200" title="Padam"&gt;&lt;Trash2 className="w-3.5 h-3.5" /&gt;&lt;/button&gt;
+                      &lt;/div&gt;) : !batalTx &amp;&amp; &lt;div className="flex justify-end text-slate-300" title="Dikawal oleh lokasi lain"&gt;&lt;Lock className="w-3.5 h-3.5" /&gt;&lt;/div&gt;}
+                    &lt;/td&gt;}
+                  &lt;/tr&gt;
+                ); })}
+                {senarai.length === 0 &amp;&amp; &lt;tr&gt;&lt;td colSpan="5" className="px-4 py-10 text-center text-sm text-slate-500"&gt;Tiada transaksi sepadan.&lt;/td&gt;&lt;/tr&gt;}
+              &lt;/tbody&gt;
+            &lt;/table&gt;&lt;/div&gt;
+            {senarai.length &gt; had &amp;&amp; &lt;div className="p-3 text-center border-t border-slate-100"&gt;&lt;button onClick={() =&gt; setHad(h =&gt; h + 50)} className="text-sm font-medium text-brand-700 hover:underline"&gt;Papar 50 lagi ({fmtNo(senarai.length - had)} berbaki)&lt;/button&gt;&lt;/div&gt;}
+          &lt;/Kad&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    // ===================== LAPORAN =====================
+    function Laporan({ pengguna, tetapan, hariIni, dataLokasi, lokasiPilihan, paparMesej, paparToast }) {
+      const [bulan, setBulan] = useState(hariIni.slice(0, 7));
+      const [pengesah, setPengesah] = useState('');
+      const [bp, setBp] = useState(false);
+      const [proses, setProses] = useState(false);
+      const [arkib, setArkib] = useState(null);
+      const [y, m] = bulan.split('-').map(Number);
+      const dari = `${bulan}-01`, hingga = `${bulan}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+      const semua = lokasiPilihan === 'SEMUA';
+      const hq = tetapan.lokasi[0] &amp;&amp; tetapan.lokasi[0].nama;
+      const data = useMemo(() =&gt; kiraRingkasan(dataLokasi, tetapan.items, { dari, hingga, abaiPindahanDalaman: semua }), [dataLokasi, tetapan, bulan, semua]);
+      const txBulan = dataLokasi.filter(t =&gt; aktif(t) &amp;&amp; t.tarikh &gt;= dari &amp;&amp; t.tarikh &lt;= hingga);
+      const kursus = txBulan.filter(t =&gt; t.jenis === 'Pengeluaran Kursus');
+      const siri = [...new Set(kursus.map(t =&gt; t.siriKursus).filter(Boolean))];
+      const peserta = kursus.reduce((s, t) =&gt; s + (Number(t.jumlahPeserta) || 0), 0);
+      const peringkatUPK = semua || lokasiPilihan === hq;
+      const pengesahInfo = peringkatUPK ? { gelaran: 'Penolong Pengarah', jabatan: ['Bahagian Undang-Undang Keluarga Islam', 'Jabatan Hal Ehwal Agama Islam Pulau Pinang'] } : { gelaran: 'Pegawai Tadbir Agama', jabatan: [`Pejabat Agama Islam ${lokasiPilihan}`] };
+      const pejabat = peringkatUPK ? 'UPK BUUKI, JHEAIPP' : `Pejabat Agama Islam ${lokasiPilihan}`;
+      const masaJana = new Date();
+
+      const janaPDF = async () =&gt; {
+        if (!window.html2pdf) return paparMesej('Modul PDF belum dimuatkan. Cuba lagi sebentar.');
+        setProses(true); setArkib(null);
+        try {
+          const worker = window.html2pdf().set({ margin: [0.4, 0.5], filename: `Laporan Stok ${bulan}.pdf`, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'in', format: 'a4', orientation: 'portrait' } }).from(document.getElementById('laporan-cetak'));
+          const uri = await worker.output('datauristring');
+          const r = await api('upload_pdf', { lokasi: lokasiPilihan, bulan, data: uri.split(',')[1] });
+          setArkib(r); paparToast('Laporan disimpan ke arkib Google Drive');
+          try { await worker.save(); } catch (e) { /* muat turun mungkin disekat dalam iframe; pautan Drive tetap tersedia */ }
+        } catch (e) { paparMesej(e.message, 'Gagal menjana laporan'); }
+        finally { setProses(false); }
+      };
+      const th = 'border border-slate-700 px-2 py-1.5 font-semibold', td = 'border border-slate-700 px-2 py-1.5';
+      return (
+        &lt;div className="max-w-4xl mx-auto space-y-4"&gt;
+          &lt;Kad className="no-print"&gt;&lt;div className="p-4 grid md:grid-cols-[1fr_1.3fr_auto] gap-3 items-end"&gt;
+            &lt;Medan label="Bulan laporan"&gt;&lt;input type="month" max={hariIni.slice(0, 7)} value={bulan} onChange={e =&gt; { setBulan(e.target.value); setArkib(null); }} className={inputCls} /&gt;&lt;/Medan&gt;
+            &lt;Medan label="Pegawai pengesah"&gt;&lt;div className="flex gap-2"&gt;&lt;input value={pengesah} onChange={e =&gt; setPengesah(e.target.value.toUpperCase())} placeholder="Nama (pilihan)" className={inputCls} /&gt;&lt;label className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap px-2.5 rounded-lg ring-1 ring-slate-300 cursor-pointer"&gt;&lt;input type="checkbox" checked={bp} onChange={e =&gt; setBp(e.target.checked)} /&gt;b.p.&lt;/label&gt;&lt;/div&gt;&lt;/Medan&gt;
+            &lt;div className="flex gap-2"&gt;&lt;Butang varian="garis" onClick={() =&gt; { try { window.print(); } catch (e) { paparMesej('Cetakan tidak disokong di sini. Guna PDF.'); } }}&gt;&lt;Printer className="w-4 h-4" /&gt;Cetak&lt;/Butang&gt;&lt;Butang onClick={janaPDF} disabled={proses}&gt;{proses ? &lt;Loader2 className="w-4 h-4 animate-spin" /&gt; : &lt;Download className="w-4 h-4" /&gt;}PDF &amp; Arkib&lt;/Butang&gt;&lt;/div&gt;
+          &lt;/div&gt;
+          {arkib &amp;&amp; arkib.url &amp;&amp; &lt;div className="px-4 pb-4"&gt;&lt;a href={arkib.url} target="_blank" rel="noopener" className="flex items-center gap-2 text-sm text-brand-700 bg-brand-50 ring-1 ring-brand-100 rounded-lg px-3 py-2 hover:bg-brand-100"&gt;&lt;ExternalLink className="w-4 h-4" /&gt;Buka PDF di Google Drive: {arkib.namaFail}&lt;/a&gt;&lt;/div&gt;}
+          &lt;/Kad&gt;
+          &lt;div id="laporan-cetak" className="bg-white p-8 md:p-10 border border-slate-300 shadow-sm text-slate-900"&gt;
+            &lt;div className="flex justify-between text-xs mb-4"&gt;&lt;span&gt;e-Stok JHEAIPP&lt;/span&gt;&lt;span className="font-semibold"&gt;No. Fail: {tetapan.konfig.NO_FAIL || '.......................................'}&lt;/span&gt;&lt;/div&gt;
+            &lt;div className="flex flex-col items-center text-center mb-6"&gt;
+              &lt;img src="https://i.postimg.cc/cCxL0BL6/LOGO_PULAU_PINANG.png" alt="Logo Pulau Pinang" className="h-20 mb-3" crossOrigin="anonymous" /&gt;
+              &lt;div className="text-xs font-semibold uppercase tracking-wide"&gt;Jabatan Hal Ehwal Agama Islam Pulau Pinang&lt;/div&gt;
+              &lt;h1 className="text-base font-bold uppercase mt-1"&gt;Laporan Bulanan Stok Kursus Praperkahwinan Islam&lt;/h1&gt;
+              &lt;div className="w-24 border-t-2 border-slate-900 my-2" /&gt;
+            &lt;/div&gt;
+            &lt;table className="text-sm mb-5"&gt;&lt;tbody&gt;
+              &lt;tr&gt;&lt;td className="pr-3 py-0.5 font-semibold"&gt;Pusat / Daerah&lt;/td&gt;&lt;td className="pr-2"&gt;:&lt;/td&gt;&lt;td className="uppercase"&gt;{semua ? 'Keseluruhan negeri (semua pusat &amp; daerah)' : lokasiPilihan}&lt;/td&gt;&lt;/tr&gt;
+              &lt;tr&gt;&lt;td className="pr-3 py-0.5 font-semibold"&gt;Tempoh&lt;/td&gt;&lt;td className="pr-2"&gt;:&lt;/td&gt;&lt;td&gt;{fmtTarikh(dari)} hingga {fmtTarikh(hingga)} ({fmtBulan(bulan)})&lt;/td&gt;&lt;/tr&gt;
+              &lt;tr&gt;&lt;td className="pr-3 py-0.5 font-semibold"&gt;Bil. transaksi&lt;/td&gt;&lt;td className="pr-2"&gt;:&lt;/td&gt;&lt;td&gt;{fmtNo(txBulan.length)}&lt;/td&gt;&lt;/tr&gt;
+            &lt;/tbody&gt;&lt;/table&gt;
+            &lt;table className="w-full border-collapse text-sm mb-2"&gt;
+              &lt;thead&gt;&lt;tr className="bg-slate-100"&gt;&lt;th className={`${th} w-10`}&gt;Bil.&lt;/th&gt;&lt;th className={`${th} text-left`}&gt;Nama Item&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Baki Awal&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Masuk&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Keluar&lt;/th&gt;&lt;th className={`${th} text-right`}&gt;Baki Akhir&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+              &lt;tbody&gt;{tetapan.items.map((i, x) =&gt; { const d = data[i.nama]; return &lt;tr key={i.nama}&gt;&lt;td className={`${td} text-center`}&gt;{x + 1}&lt;/td&gt;&lt;td className={td}&gt;{i.nama}&lt;/td&gt;&lt;td className={`${td} text-right tabular`}&gt;{fmtNo(d.awal)}&lt;/td&gt;&lt;td className={`${td} text-right tabular`}&gt;{fmtNo(d.masuk)}&lt;/td&gt;&lt;td className={`${td} text-right tabular`}&gt;{fmtNo(d.keluar)}&lt;/td&gt;&lt;td className={`${td} text-right tabular font-bold bg-slate-50`}&gt;{fmtNo(d.akhir)}&lt;/td&gt;&lt;/tr&gt;; })}&lt;/tbody&gt;
+            &lt;/table&gt;
+            &lt;p className="text-[11px] text-slate-600 mb-5"&gt;Baki Akhir = Baki Awal + Masuk − Keluar, setakat {fmtTarikh(hingga)}. {semua &amp;&amp; ' Pindahan antara lokasi tidak dikira sebagai masuk/keluar di peringkat negeri.'}&lt;/p&gt;
+            {kursus.length &gt; 0 &amp;&amp; &lt;div className="text-sm mb-6"&gt;&lt;span className="font-semibold"&gt;Pengeluaran kursus:&lt;/span&gt; {fmtNo(siri.length)} siri{siri.length ? ` (${siri.join(', ')})` : ''}, {fmtNo(peserta)} peserta direkodkan.&lt;/div&gt;}
+            &lt;div className="grid grid-cols-2 gap-10 text-sm mt-12"&gt;
+              &lt;div&gt;&lt;p className="mb-16"&gt;Disediakan oleh:&lt;/p&gt;&lt;div className="border-t border-slate-900 pt-2 text-xs uppercase"&gt;&lt;div className="font-bold"&gt;{pengguna.nama}&lt;/div&gt;{pengguna.jawatan &amp;&amp; &lt;div&gt;{pengguna.jawatan}&lt;/div&gt;}&lt;div&gt;{pejabat}&lt;/div&gt;&lt;div className="normal-case mt-1"&gt;Tarikh: ...............................&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+              &lt;div&gt;&lt;p className="mb-16"&gt;Disemak &amp; disahkan oleh:&lt;/p&gt;&lt;div className="border-t border-slate-900 pt-2 text-xs uppercase"&gt;{pengesah &amp;&amp; &lt;div className="font-bold"&gt;{pengesah}&lt;/div&gt;}&lt;div className="font-bold"&gt;{bp ? 'b.p. ' : ''}{pengesahInfo.gelaran}&lt;/div&gt;{pengesahInfo.jabatan.map(j =&gt; &lt;div key={j}&gt;{j}&lt;/div&gt;)}&lt;div className="normal-case mt-1"&gt;Tarikh: ...............................&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+            &lt;/div&gt;
+            &lt;div className="mt-10 pt-2 border-t border-slate-200 text-[10px] text-slate-500 flex justify-between gap-4"&gt;&lt;span&gt;Dijana oleh Sistem e-Stok JHEAIPP&lt;/span&gt;&lt;span&gt;{fmtTarikh(hariIni)} {masaJana.toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })}&lt;/span&gt;&lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    // ===================== LOG MASUK (V2.1: nama + kata laluan seperti V2) =====================
+    function SkrinLoginPad({ mesejAwal, onBerjaya }) {
+      const [nama, setNama] = useState('');
+      const [namaManual, setNamaManual] = useState('');
+      const [kata, setKata] = useState('');
+      const [ralatTeks, setRalatTeks] = useState(mesejAwal || '');
+      const kerani = nama.startsWith('Kerani Pusat');
+      const hantarLogin = (e) =&gt; {
+        e.preventDefault(); setRalatTeks('');
+        if (!nama) return setRalatTeks('Sila pilih nama anda.');
+        if (kerani &amp;&amp; namaManual.trim().length &lt; 3) return setRalatTeks('Sila isi nama penuh anda.');
+        if (kata !== KATA_LALUAN) { setKata(''); return setRalatTeks('Kata laluan salah. Sila cuba lagi.'); }
+        const u = SENARAI_PENGGUNA.find(p =&gt; p.nama === nama);
+        setSesi({ nama: kerani ? `${namaManual.trim().toUpperCase()} (${u.lokasi})` : u.nama, peranan: u.peranan, lokasi: u.lokasi });
+        onBerjaya();
+      };
+      return (
+        &lt;div className="min-h-screen grid lg:grid-cols-[1.1fr_1fr] bg-[#eef2f8]"&gt;
+          &lt;div className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-[#1f5fb0] to-[#173f7c] text-white p-12"&gt;
+            &lt;div className="flex items-center gap-3"&gt;&lt;div className="w-11 h-11 rounded-xl bg-white/15 ring-1 ring-white/25 flex items-center justify-center"&gt;&lt;Package className="w-6 h-6" /&gt;&lt;/div&gt;&lt;div&gt;&lt;div className="font-bold"&gt;e-Stok JHEAIPP&lt;/div&gt;&lt;div className="text-xs text-blue-100/80"&gt;Unit Pembangunan Keluarga&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
+            &lt;div&gt;
+              &lt;h1 className="text-3xl font-bold leading-tight"&gt;Sistem Stok Kursus&lt;br /&gt;Praperkahwinan Islam&lt;/h1&gt;
+              &lt;p className="mt-4 text-blue-100/85 max-w-md text-sm leading-relaxed"&gt;Rekod penerimaan, pengeluaran dan pindahan stok bagi UPK BUUKI dan semua Pejabat Agama Daerah.&lt;/p&gt;
+            &lt;/div&gt;
+            &lt;div className="text-xs text-blue-100/60"&gt;Bahagian Undang-Undang Keluarga Islam (JHEAIPP)&lt;/div&gt;
+          &lt;/div&gt;
+          &lt;div className="flex items-center justify-center p-5"&gt;
+            &lt;div className="w-full max-w-sm bg-white rounded-2xl shadow-sm ring-1 ring-slate-200/70 p-6 md:p-7"&gt;
+              &lt;img src="https://i.postimg.cc/zB2rDqSx/Islamic-family-law-logo-design.png" alt="Logo" className="h-20 mx-auto mb-3 object-contain" crossOrigin="anonymous" /&gt;
+              &lt;h2 className="text-xl font-bold text-slate-900 text-center"&gt;Log masuk&lt;/h2&gt;
+              &lt;p className="text-sm text-slate-500 mb-5 text-center"&gt;Sistem e-Stok · Unit Pembangunan Keluarga&lt;/p&gt;
+              &lt;form onSubmit={hantarLogin} className="space-y-3.5"&gt;
+                &lt;Medan label="Nama pengguna"&gt;
+                  &lt;div className="relative"&gt;&lt;User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" /&gt;
+                    &lt;select className={`${inputCls} pl-9 py-2.5`} value={nama} onChange={e =&gt; { setNama(e.target.value); setNamaManual(''); }}&gt;
+                      &lt;option value=""&gt;Pilih nama pengguna&lt;/option&gt;
+                      {SENARAI_PENGGUNA.map(u =&gt; &lt;option key={u.nama} value={u.nama}&gt;{u.nama}&lt;/option&gt;)}
+                    &lt;/select&gt;&lt;/div&gt;
+                &lt;/Medan&gt;
+                {kerani &amp;&amp; &lt;Medan label="Nama penuh anda" nota="Nama ini direkod pada setiap transaksi."&gt;&lt;input className={`${inputCls} py-2.5`} placeholder="Cth: Siti Aminah binti Yusof" value={namaManual} onChange={e =&gt; setNamaManual(e.target.value.toUpperCase())} /&gt;&lt;/Medan&gt;}
+                &lt;Medan label="Kata laluan"&gt;
+                  &lt;div className="relative"&gt;&lt;Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" /&gt;
+                    &lt;input type="password" autoComplete="current-password" className={`${inputCls} pl-9 py-2.5`} value={kata} onChange={e =&gt; setKata(e.target.value)} required /&gt;&lt;/div&gt;
+                &lt;/Medan&gt;
+                {ralatTeks &amp;&amp; &lt;div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 ring-1 ring-red-200 rounded-lg px-3 py-2"&gt;&lt;AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" /&gt;{ralatTeks}&lt;/div&gt;}
+                &lt;Butang type="submit" className="w-full py-2.5"&gt;&lt;LogIn className="w-4 h-4" /&gt;Log masuk&lt;/Butang&gt;
+              &lt;/form&gt;
+            &lt;/div&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(&lt;App /&gt;);
+  &lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+</pre></details></div><p class="nota">Jika Google Sites menolak kod kerana terlalu panjang, maklumkan pembangun; ada cara lain untuk memaparkan sistem melalui Apps Script.</p></div></section><section class="l"><label class="t"><input type="checkbox" data-k="5"><span>5</span></label><div class="i"><h3>Semak</h3><ol><li>Buka Site yang telah diterbitkan → log masuk seperti biasa (nama + kata laluan sama).</li><li>Bandingkan baki 2–3 item di satu daerah dengan pengiraan dalam Sheet.</li><li>Semak transaksi hari ini: tarikh mesti sama dengan tarikh dalam Sheet.</li><li>Rekod satu transaksi ujian kecil → pastikan muncul dalam Sheet → padam semula.</li></ol></div></section><section class="l"><label class="t"><input type="checkbox" data-k="6"><span>6</span></label><div class="i"><h3>Jika ada masalah (pulihkan V2)</h3><ol><li>Apps Script → <b>Deploy → Manage deployments → Edit</b> → Version: pilih versi lama → <b>Deploy</b>.</li><li>Google Sites → menu ⋮ → <b>Version history</b> → pulihkan versi sebelum hari ini → Publish.</li><li>Data tidak terjejas: format helaian TRANSAKSI sama seperti V2.</li></ol></div></section>
+</main><script>(function(){var K='estok_v21_panduan',st={};try{st=JSON.parse(localStorage.getItem(K)||'{}')}catch(e){}
+[].forEach.call(document.querySelectorAll('.t input'),function(c){c.checked=!!st[c.dataset.k];c.closest('.l').classList.toggle('siap',c.checked);c.onchange=function(){st[c.dataset.k]=c.checked;try{localStorage.setItem(K,JSON.stringify(st))}catch(e){}c.closest('.l').classList.toggle('siap',c.checked)}});
+[].forEach.call(document.querySelectorAll('.salin'),function(b){b.onclick=function(){var t=document.getElementById(b.dataset.id).textContent;function ok(){b.textContent='Disalin ✓';b.classList.add('ok');setTimeout(function(){b.textContent='Salin kod';b.classList.remove('ok')},2000)}
+function alt(){var a=document.createElement('textarea');a.value=t;a.style.position='fixed';a.style.opacity='0';document.body.appendChild(a);a.select();try{document.execCommand('copy');ok()}catch(e){alert('Salin gagal. Buka "Lihat kod" dan salin manual.')}document.body.removeChild(a)}
+if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,alt);else alt()}})})();</script></body></html>
