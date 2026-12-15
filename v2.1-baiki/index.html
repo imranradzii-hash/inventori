@@ -143,6 +143,16 @@
             await hantar({ action: 'tambah', id: janaID(), ...t });
             return selesai('Transaksi disimpan.');
           }
+          case 'tambah_pukal': {
+            if (!lokasiSaya.includes(payload.lokasi)) throw ralat('DILARANG', 'Anda hanya boleh merekod untuk ' + SESI.lokasi + '.');
+            const rekod = (payload.rekod || []).filter(r => Number(r.kuantiti) > 0);
+            if (!rekod.length) throw ralat('INPUT', 'Sila isi kuantiti sekurang-kurangnya satu item.');
+            const semasa = await bacaTransaksi();
+            const baru = rekod.map(r => ({ id: janaID(), tarikh: payload.tarikh, lokasi: payload.lokasi, item: r.item, jenis: 'Pengeluaran Kursus', arah: 'Keluar', kuantiti: Number(r.kuantiti), siriKursus: payload.siriKursus || '', jumlahPeserta: payload.jumlahPeserta ?? '', rujukan: payload.rujukan || '', catatan: payload.catatan || '', direkodOleh: SESI.nama }));
+            await semakBaki(semasa, { tambah: baru, buang: [] }, payload.paksa);
+            await hantar({ action: 'tambah_pukal', rekod: baru });
+            return selesai(`${baru.length} item bagi ${payload.siriKursus || 'kursus'} disimpan.`);
+          }
           case 'pindahan': {
             if (!lokasiSaya.includes(payload.lokasi)) throw ralat('DILARANG', 'Anda hanya boleh membuat pindahan dari ' + SESI.lokasi + '.');
             const semasa = await bacaTransaksi();
@@ -662,6 +672,65 @@
       );
     }
 
+    // ===================== BORANG KURSUS (banyak item sekali gus) =====================
+    const ITEM_SEORANG = ['Sijil', 'Buku Gerbang Perkahwinan', 'Beg', 'Pen', 'Buku Nota']; // 1 unit bagi setiap peserta
+    function BorangKursus({ lokasiTulis, lokasiPilihan, items, hariIni, transaksi, terimaData, paparMesej, setDialog }) {
+      const lokasiLalai = lokasiTulis.includes(lokasiPilihan) ? lokasiPilihan : lokasiTulis[0];
+      const kosong = (l) => ({ lokasi: l || lokasiLalai, tarikh: hariIni, siriKursus: '', jumlahPeserta: '', rujukan: '', catatan: '', qty: {} });
+      const [b, setB] = useState(() => kosong());
+      const [simpan, setSimpan] = useState(false);
+      useEffect(() => { if (lokasiTulis.includes(lokasiPilihan)) setB(x => ({ ...x, lokasi: lokasiPilihan })); }, [lokasiPilihan]);
+      const set = (k) => (e) => setB(x => ({ ...x, [k]: e.target.value }));
+      const setQty = (item, v) => setB(x => ({ ...x, qty: { ...x.qty, [item]: v } }));
+      const baki = useMemo(() => { const r = {}; transaksi.forEach(t => { if (t.lokasi !== b.lokasi) return; r[t.item] = (r[t.item] || 0) + (isMasuk(t) ? t.kuantiti : -t.kuantiti); }); return r; }, [transaksi, b.lokasi]);
+      const dipilih = items.filter(i => Number(b.qty[i]) > 0);
+      const isiAuto = () => {
+        const n = parseInt(b.jumlahPeserta, 10);
+        if (!(n > 0)) return paparMesej('Isi jumlah peserta dahulu.');
+        setB(x => { const q = { ...x.qty }; ITEM_SEORANG.forEach(i => { q[i] = String(n); }); return { ...x, qty: q }; });
+      };
+      const hantar = async (paksa = false) => {
+        if (!b.siriKursus.trim()) return paparMesej('Sila isi siri kursus.');
+        if (!dipilih.length) return paparMesej('Sila isi kuantiti sekurang-kurangnya satu item.');
+        if (dipilih.some(i => !Number.isInteger(Number(b.qty[i])))) return paparMesej('Kuantiti mesti nombor bulat.');
+        setSimpan(true);
+        try {
+          const d = await api('tambah_pukal', { ...b, rekod: dipilih.map(i => ({ item: i, kuantiti: Number(b.qty[i]) })), paksa });
+          terimaData(d); setB(kosong(b.lokasi));
+        } catch (e) {
+          if (e.kod === 'BAKI_TIDAK_CUKUP' && !paksa) setDialog({ tajuk: 'Baki tidak mencukupi', bahaya: true, labelYa: 'Simpan juga', mesej: e.message + '\n\nSimpan juga? Baki akan menjadi negatif.', onYa: async () => { setDialog(null); await hantar(true); } });
+          else paparMesej(e.message, 'Tidak disimpan');
+        } finally { setSimpan(false); }
+      };
+      return (
+        <Kad title={<span className="flex items-center gap-2"><PlusCircle className="w-4 h-4" />Rekod Pengeluaran Kursus</span>}>
+          <form onSubmit={e => { e.preventDefault(); hantar(); }} className="p-5 grid grid-cols-2 gap-3.5">
+            <Medan label="Lokasi"><select className={inputCls} value={b.lokasi} onChange={set('lokasi')} disabled={simpan || lokasiTulis.length === 1}>{lokasiTulis.map(l => <option key={l}>{l}</option>)}</select></Medan>
+            <Medan label="Tarikh kursus" span={1}><input type="date" max={hariIni} required className={inputCls} value={b.tarikh} onChange={set('tarikh')} disabled={simpan} /></Medan>
+            <Medan label="Jumlah peserta" span={1}><input type="number" inputMode="numeric" min="0" className={inputCls} value={b.jumlahPeserta} onChange={set('jumlahPeserta')} disabled={simpan} /></Medan>
+            <Medan label="Siri kursus"><input className={inputCls} placeholder="Cth: Siri 20/2026" value={b.siriKursus} onChange={e => setB(x => ({ ...x, siriKursus: e.target.value.toUpperCase() }))} disabled={simpan} /></Medan>
+            <div className="col-span-2">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold text-slate-600">Kuantiti dikeluarkan</label>
+                <button type="button" onClick={isiAuto} className="text-[11px] font-semibold text-brand-600 hover:underline">Isi ikut jumlah peserta</button>
+              </div>
+              <div className="rounded-xl ring-1 ring-slate-200 divide-y divide-slate-100">
+                {items.map(i => { const q = Number(b.qty[i]) || 0, bk = baki[i] || 0; return (
+                  <div key={i} className="flex items-center gap-2 px-3 py-1.5">
+                    <div className="flex-1 min-w-0"><div className="text-sm text-slate-800 truncate">{i}</div><div className={`text-[11px] tabular ${q > 0 && bk - q < 0 ? 'text-red-600 font-semibold' : 'text-slate-400'}`}>Baki {fmtNo(bk)}{q > 0 ? ` → ${fmtNo(bk - q)}` : ''}</div></div>
+                    <input type="number" inputMode="numeric" min="0" step="1" placeholder="0" className={`${inputCls} w-24 text-right tabular py-1.5`} value={b.qty[i] || ''} onChange={e => setQty(i, e.target.value)} disabled={simpan} />
+                  </div>
+                ); })}
+              </div>
+            </div>
+            <Medan label="No. DO / Rujukan (pilihan)"><input className={inputCls} value={b.rujukan} onChange={set('rujukan')} disabled={simpan} /></Medan>
+            <Medan label="Catatan (pilihan)"><textarea rows="2" className={`${inputCls} resize-none`} value={b.catatan} onChange={set('catatan')} disabled={simpan} /></Medan>
+            <div className="col-span-2"><Butang type="submit" className="w-full py-2.5" disabled={simpan}>{simpan && <Loader2 className="w-4 h-4 animate-spin" />}Simpan {dipilih.length ? `${dipilih.length} item` : 'kursus'}</Butang></div>
+          </form>
+        </Kad>
+      );
+    }
+
     // ===================== TRANSAKSI =====================
     function Transaksi({ pengguna, kebenaran, tetapan, hariIni, transaksi, dataLokasi, lokasiPilihan, terimaData, paparMesej, setDialog, cariHantar }) {
       const items = tetapan.items.map(i => i.nama);
@@ -675,6 +744,8 @@
       const [simpan, setSimpan] = useState(false);
       const [cari, setCari] = useState(cariHantar ? cariHantar.q : ''); const [tItem, setTItem] = useState(''); const [tJenis, setTJenis] = useState(''); const [tBulan, setTBulan] = useState(''); const [papBatal, setPapBatal] = useState(false);
       const [had, setHad] = useState(50);
+      const [mod, setMod] = useState(pengguna.peranan === 'KERANI_PAD' ? 'kursus' : 'satu');
+      const [susun, setSusun] = useState('tarikh-baru');
       useEffect(() => { if (cariHantar && cariHantar.n) setCari(cariHantar.q); }, [cariHantar && cariHantar.n]);
       useEffect(() => { if (!editId && lokasiTulis.includes(lokasiPilihan)) setBorang(b => ({ ...b, lokasi: lokasiPilihan })); }, [lokasiPilihan]);
 
@@ -707,7 +778,7 @@
         } finally { setSimpan(false); }
       };
 
-      const mulaEdit = (t) => { setEditId(t.id); setBorang({ tarikh: t.tarikh, lokasi: t.lokasi, jenis: t.jenis, item: t.item, kuantiti: t.kuantiti, siriKursus: t.siriKursus || '', jumlahPeserta: t.jumlahPeserta ?? '', rujukan: t.rujukan || '', catatan: t.catatan || '', lokasiPenerima: '', sebab: '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      const mulaEdit = (t) => { setMod('satu'); setEditId(t.id); setBorang({ tarikh: t.tarikh, lokasi: t.lokasi, jenis: t.jenis, item: t.item, kuantiti: t.kuantiti, siriKursus: t.siriKursus || '', jumlahPeserta: t.jumlahPeserta ?? '', rujukan: t.rujukan || '', catatan: t.catatan || '', lokasiPenerima: '', sebab: '' }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
       const batal = (t, paksa = false) => setDialog({
         tajuk: 'Padam rekod', bahaya: true, labelYa: 'Padam',
         mesej: `${t.item} · ${fmtNo(t.kuantiti)} unit · ${fmtTarikh(t.tarikh)} · ${t.lokasi}${t.pasangan ? '\n\nIni rekod pindahan. Kedua-dua rekod (keluar & masuk) akan dipadam.' : ((t.jenis === 'Pindahan Keluar' || t.jenis === 'Pindahan Masuk') ? '\n\nIni rekod pindahan lama. Padam juga rekod pasangannya di lokasi satu lagi supaya baki kedua-dua lokasi tepat.' : '')}\n\nRekod akan dipadam daripada Google Sheet.`,
@@ -722,15 +793,28 @@
 
       const senarai = useMemo(() => {
         const q = cari.trim().toLowerCase();
+        const SUSUN = {
+          'tarikh-baru': (a, b) => b.tarikh.localeCompare(a.tarikh) || b.diciptaPada.localeCompare(a.diciptaPada),
+          'tarikh-lama': (a, b) => a.tarikh.localeCompare(b.tarikh) || a.diciptaPada.localeCompare(b.diciptaPada),
+          'item': (a, b) => a.item.localeCompare(b.item) || b.tarikh.localeCompare(a.tarikh),
+          'kuantiti': (a, b) => b.kuantiti - a.kuantiti || b.tarikh.localeCompare(a.tarikh),
+          'lokasi': (a, b) => a.lokasi.localeCompare(b.lokasi) || b.tarikh.localeCompare(a.tarikh),
+          'siri': (a, b) => String(b.siriKursus).localeCompare(String(a.siriKursus), undefined, { numeric: true }) || b.tarikh.localeCompare(a.tarikh)
+        };
         return dataLokasi.filter(t => (papBatal || aktif(t)) && (!tItem || t.item === tItem) && (!tJenis || t.jenis === tJenis) && (!tBulan || t.tarikh.startsWith(tBulan)) &&
-          (!q || [t.id, t.item, t.jenis, t.rujukan, t.siriKursus, t.catatan, t.direkodOleh, t.lokasi].join(' ').toLowerCase().includes(q)));
-      }, [dataLokasi, cari, tItem, tJenis, tBulan, papBatal]);
+          (!q || [t.id, t.item, t.jenis, t.rujukan, t.siriKursus, t.catatan, t.direkodOleh, t.lokasi].join(' ').toLowerCase().includes(q))).sort(SUSUN[susun]);
+      }, [dataLokasi, cari, tItem, tJenis, tBulan, papBatal, susun]);
       const bilBatal = dataLokasi.filter(t => !aktif(t)).length;
 
       return (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 [&>*]:min-w-0">
           {bolehTulis ? (
-          <Kad className="lg:col-span-4 h-fit lg:sticky lg:top-24" title={<span className={`flex items-center gap-2 ${editId ? 'text-blue-700' : ''}`}>{editId ? <Edit className="w-4 h-4" /> : <PlusCircle className="w-4 h-4" />}{editId ? 'Kemaskini Rekod' : 'Rekod Transaksi Baharu'}</span>}>
+          <div className="lg:col-span-4 h-fit space-y-3">
+          {!editId && <div className="grid grid-cols-2 gap-1 p-1 bg-white rounded-xl ring-1 ring-slate-200 shadow-sm">
+            {[['kursus', 'Kursus (banyak item)'], ['satu', 'Satu transaksi']].map(([k, l]) => <button key={k} type="button" onClick={() => setMod(k)} className={`py-2 rounded-lg text-sm font-semibold ${mod === k ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>{l}</button>)}
+          </div>}
+          {mod === 'kursus' && !editId ? <BorangKursus lokasiTulis={lokasiTulis} lokasiPilihan={lokasiPilihan} items={items} hariIni={hariIni} transaksi={transaksi} terimaData={terimaData} paparMesej={paparMesej} setDialog={setDialog} /> : (
+          <Kad className="h-fit" title={<span className={`flex items-center gap-2 ${editId ? 'text-blue-700' : ''}`}>{editId ? <Edit className="w-4 h-4" /> : <PlusCircle className="w-4 h-4" />}{editId ? 'Kemaskini Rekod' : 'Rekod Transaksi Baharu'}</span>}>
             <form onSubmit={e => { e.preventDefault(); hantar(); }} className="p-5 grid grid-cols-2 gap-3.5">
               {editId && <div className="col-span-2 text-[11px] text-slate-500 -mb-1">ID: <span className="font-mono">{editId}</span></div>}
               <Medan label="Lokasi" nota={editId && !isAdmin ? 'Lokasi rekod hanya boleh diubah oleh Admin UPK.' : null}>
@@ -759,16 +843,22 @@
               </div>
             </form>
           </Kad>
+          )}
+          </div>
           ) : (
             <Kad className="lg:col-span-4 h-fit"><div className="p-5 flex items-start gap-3 text-sm text-slate-600"><Eye className="w-5 h-5 text-slate-400 flex-shrink-0" /><div><div className="font-semibold text-slate-800">Akaun paparan sahaja</div>Akaun ini boleh menyemak transaksi dan laporan sahaja.</div></div></Kad>
           )}
 
           <Kad className="lg:col-span-8" title={`Senarai Transaksi (${fmtNo(senarai.length)})`} actions={bilBatal > 0 && <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer"><input type="checkbox" checked={papBatal} onChange={e => setPapBatal(e.target.checked)} />Papar dibatal ({bilBatal})</label>}>
-            <div className="p-3 border-b border-slate-100 grid grid-cols-2 md:grid-cols-4 gap-2">
+            <div className="p-3 border-b border-slate-100 grid grid-cols-2 md:grid-cols-5 gap-2">
               <div className="relative col-span-2 md:col-span-1"><Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /><input className={`${inputCls} pl-8 py-1.5`} placeholder="Cari ID, rujukan, siri…" value={cari} onChange={e => setCari(e.target.value)} /></div>
               <select className={`${inputCls} py-1.5`} value={tItem} onChange={e => setTItem(e.target.value)}><option value="">Semua item</option>{items.map(i => <option key={i}>{i}</option>)}</select>
               <select className={`${inputCls} py-1.5`} value={tJenis} onChange={e => setTJenis(e.target.value)}><option value="">Semua jenis</option>{JENIS_TRANSAKSI.map(j => <option key={j}>{j}</option>)}</select>
               <input type="month" className={`${inputCls} py-1.5`} value={tBulan} onChange={e => setTBulan(e.target.value)} />
+              <select className={`${inputCls} py-1.5`} value={susun} onChange={e => setSusun(e.target.value)} aria-label="Susun ikut">
+                <option value="tarikh-baru">Tarikh: terbaru dulu</option><option value="tarikh-lama">Tarikh: terlama dulu</option>
+                <option value="item">Item (A–Z)</option><option value="kuantiti">Kuantiti terbesar</option><option value="siri">Siri kursus</option><option value="lokasi">Lokasi (A–Z)</option>
+              </select>
             </div>
             <div className="overflow-x-auto"><table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-500 text-xs uppercase tracking-wide"><tr><th className="text-left font-semibold px-3 md:px-4 py-2.5">Tarikh</th>{lokasiPilihan === 'SEMUA' && <th className="text-left font-semibold px-3 py-2.5 hidden md:table-cell">Lokasi</th>}<th className="text-left font-semibold px-3 py-2.5">Butiran</th><th className="text-right font-semibold px-3 py-2.5">Kuantiti</th>{bolehTulis && <th className="px-3 py-2.5 w-20"></th>}</tr></thead>

@@ -7,7 +7,8 @@
  *  3. Kemaskini yang tidak jumpa ID kini pulangkan mesej ralat (V2 tidak pulangkan apa-apa).
  *  4. LockService: dua orang simpan serentak tidak lagi berlanggar / tersalah padam baris.
  *  5. Pindahan pintar baharu dipautkan (ID ...-K / ...-M): edit atau padam satu, pasangannya ikut sama.
- *  6. Kuantiti & tarikh disemak di server. Nilai bermula = + - @ disimpan sebagai teks (elak formula).
+ *  6. Pengeluaran kursus banyak item disimpan sekali gus (tambah_pukal).
+ *  7. Kuantiti & tarikh disemak di server. Nilai bermula = + - @ disimpan sebagai teks (elak formula).
  *
  * Format helaian TRANSAKSI (12 lajur) TIDAK berubah. Data lama dibaca seperti biasa.
  */
@@ -74,6 +75,17 @@ function doPost(e) {
       const r2 = [t.tarikh, s_(data.lokasiPenerima), t.item, "Pindahan Masuk", "Masuk", t.kuantiti, "", "", t.rujukan, asas + "-M", s_(data.direkodOleh), t.catatan];
       sheet.getRange(sheet.getLastRow() + 1, 1, 2, 12).setValues([r1, r2]); // dua baris dalam satu operasi
       return json_({ status: "berjaya_pindahan" });
+    }
+
+    if (data.action === "tambah_pukal") { // pengeluaran kursus: banyak item dalam satu simpanan
+      const senarai = Array.isArray(data.rekod) ? data.rekod : [];
+      if (!senarai.length || senarai.length > 30) return json_({ status: "gagal", mesej: "Tiada rekod untuk disimpan." });
+      const baris = senarai.map(r => {
+        const t = sahkan_(r, r.lokasi);
+        return [t.tarikh, t.lokasi, t.item, t.jenis, t.arah, t.kuantiti, t.siriKursus, t.jumlahPeserta, t.rujukan, s_(r.id), s_(r.direkodOleh), t.catatan];
+      });
+      sheet.getRange(sheet.getLastRow() + 1, 1, baris.length, 12).setValues(baris);
+      return json_({ status: "berjaya_tambah", bilangan: baris.length });
     }
 
     // Tambah transaksi biasa

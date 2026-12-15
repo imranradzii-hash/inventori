@@ -92,7 +92,7 @@ let serverRosak = false;
   const login = async (p, nama, namaPenuh) => {
     await p.waitForSelector('text=Log masuk', { timeout: 60000 });
     await p.selectOption('select', nama);
-    if (namaPenuh) await p.fill('input[placeholder^="Cth"]', namaPenuh);
+    if (namaPenuh) await p.fill('input[placeholder^="Cth: Siti"]', namaPenuh);
     await p.fill('input[type=password]', 'BUUKI2026');
     await p.click('button[type=submit]');
     await p.waitForSelector('text=Stok Masuk & Keluar', { timeout: 60000 });
@@ -106,6 +106,8 @@ let serverRosak = false;
     await p.waitForSelector('text=Log masuk', { timeout: 60000 });
     await p.selectOption('select', 'Ustazah Yasmin binti Hamdan'); await p.fill('input[type=password]', 'salah'); await p.click('button[type=submit]');
     await p.waitForSelector('text=Kata laluan salah');
+    benar(await p.locator('text=Sistem Stok Kursus').count() > 0, 'rupa log masuk V3');
+    await shot(p, '00-log-masuk');
   });
   await login(p, 'En. Muhammad Imran bin Mohamed Radzi');
   await shot(p, '01-papan-pemuka-hq');
@@ -141,6 +143,15 @@ let serverRosak = false;
     await shot(p, '02-laporan-' + bulan);
   });
 
+  await uji('Susun senarai: tarikh terlama dulu / terbaru dulu', async () => {
+    await tab(p, 'Transaksi');
+    await p.selectOption('select[aria-label="Susun ikut"]', 'tarikh-lama');
+    await p.waitForTimeout(300);
+    const pertama = await p.locator('tbody tr td').first().textContent();
+    const min = rekodAsal.map(r => r[0]).sort()[0];
+    sama(pertama.trim(), min.split('-').reverse().join('/'));
+    await p.selectOption('select[aria-label="Susun ikut"]', 'tarikh-baru');
+  });
   await uji('Simpan transaksi: tarikh hari ini tersimpan betul & baki dikemas kini', async () => {
     await tab(p, 'Transaksi');
     await p.selectOption('form select >> nth=0', 'Daerah Barat Daya');
@@ -206,10 +217,21 @@ let serverRosak = false;
     await login(m, 'Kerani Pusat - Daerah Barat Daya', 'Siti Aminah');
     await shot(m, '04-kerani-telefon');
     await tab(m, 'Transaksi');
-    const lok = await m.$$eval('form select >> nth=0', () => null).catch(() => null);
     benar((await m.locator('form select').first().inputValue()) === 'Daerah Barat Daya');
     benar(await m.locator('form select').first().isDisabled(), 'lokasi dikunci');
     sama(await m.evaluate(() => document.documentElement.scrollWidth), 390, 'tiada skrol mendatar');
+  });
+  await uji('Kerani: rekod kursus banyak item sekali gus (isi ikut peserta)', async () => {
+    const sebelum = sh.getLastRow();
+    await m.fill('label:has-text("Jumlah peserta") + input', '12');
+    await m.fill('input[placeholder^="Cth: Siri"]', 'siri 99/2026');
+    await m.click('text=Isi ikut jumlah peserta');
+    await shot(m, '05-kerani-kursus');
+    await m.click('button:has-text("Simpan 5 item")');
+    await m.waitForSelector('text=5 item bagi SIRI 99/2026 disimpan', { timeout: 20000 });
+    sama(sh.getLastRow() - sebelum, 5, 'baris baharu');
+    const r = doGet().filter(t => t.siriKursus === 'SIRI 99/2026');
+    sama(r.length, 5); benar(r.every(t => t.kuantiti === 12 && t.lokasi === 'Daerah Barat Daya' && t.jenis === 'Pengeluaran Kursus' && t.arah === 'Keluar' && String(t.direkodOleh).startsWith('SITI AMINAH')));
   });
 
   await browser.close();
